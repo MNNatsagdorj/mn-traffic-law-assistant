@@ -47,13 +47,15 @@ services:
     # in Docker Desktop's 8 GB VM; corpus chunks are well under 2048 tokens.
     command: ["--model-id", "BAAI/bge-m3", "--max-client-batch-size", "32",
               "--max-batch-tokens", "2048", "--auto-truncate"]
-    ports: ["8081:80"]
+    # Loopback only, as db: TEI has no authentication. The backend uses the
+    # compose network; embed_load.py and the benchmark run on this host.
+    ports: ["127.0.0.1:8081:80"]
     volumes: [hfcache:/data]
 
   reranker:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
     command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
-    ports: ["8082:80"]
+    ports: ["127.0.0.1:8082:80"]
     volumes: [hfcache:/data]
     profiles: ["rerank"]
 
@@ -75,7 +77,8 @@ services:
       --gpu-memory-utilization 0.90
       --enable-auto-tool-choice
       --tool-call-parser hermes
-    ports: ["8000:8000"]
+    # Loopback only: vLLM serves anyone who reaches it, with no key.
+    ports: ["127.0.0.1:8000:8000"]
     volumes: [hfcache:/root/.cache/huggingface]
     profiles: ["gpu"]
     deploy:
@@ -93,6 +96,7 @@ services:
     build: ./backend
     depends_on:
       db: {condition: service_healthy}
+      redis: {condition: service_started}   # staff sessions (spring-session)
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/traffic
       SPRING_DATASOURCE_USERNAME: traffic_app
@@ -102,7 +106,10 @@ services:
       APP_RERANK_BASE_URL: http://reranker:80
       SPRING_AI_OPENAI_BASE_URL: ${LLM_BASE_URL:-http://llm:8000}
       SPRING_AI_OPENAI_API_KEY: ${LLM_API_KEY:-not-needed}
-    ports: ["8080:8080"]
+    # Loopback only: the two sites reach the API through a reverse proxy on
+    # this host that serves them and /api from one origin over HTTPS (the
+    # session cookie is Secure and SameSite=Strict; README, "Admin site").
+    ports: ["127.0.0.1:8080:8080"]
     profiles: ["app"]
 
 volumes: {pgdata: {}, redisdata: {}, hfcache: {}}
