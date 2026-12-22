@@ -1,0 +1,11 @@
+# Ingest pipeline (fetch_legalinfo.py, ingest_legalinfo.py, embed_load.py)
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+psycopg[binary]>=3.1
+
+# Benchmark only (eval_retrieval.py). Downloads ~8 GB of models on first run.
+# Runs on Python 3.14 (eval3.log was produced there); 3.11–3.13 also fine.
+numpy>=1.26
+rank-bm25>=0.2.2
+sentence-transformers>=3.0

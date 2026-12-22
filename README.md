@@ -1,0 +1,598 @@
+# Замын хөдөлгөөний хуулийн мэдээллийн туслах — scaffold
+
+Self-hosted RAG assistant for Mongolian traffic law. Spring Boot 3 + Postgres/pgvector
++ TEI + vLLM. Nothing calls out to a third party at runtime.
+
+Three institutional decisions shape the design and are recorded at the top of
+`INSTITUTIONAL_QUESTIONS.md` (answered 2026-09-03): data stays in Mongolia, no
+official police branding, and fine amounts are estimates rather than
+human-verified figures. The product name above dropped "цагдаа" for decision 2;
+the Java package `mn.police.assistant` is internal and was left alone.
+
+The product is **advice, not a fine lookup**: it answers "this happened, what
+do I do, what are my options, what clock is already running". The fine amount
+is one field of that answer. See "Advice pivot" below for what that changed.
+
+The Python ingest scripts, the SQL schema and migrations and the compose file
+live in the repo root; the Spring Boot backend is a Maven project under
+`backend/`. See "Layout" and "Backend status" below before assuming any other
+directory exists.
+
+---
+
+## Part 1 — Testing the Phase 0 kit locally
+
+**Requirements:** Python 3.11+ (3.14 works), ~10 GB disk if you run all four
+embedding models, Docker. No GPU needed for the benchmark — it is slow on CPU
+but it finishes.
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Everything except the fetcher runs offline with built-in self-tests, so verify
+the parsers first:
+
+```bash
+python penalties.py          # 16 cases: amounts, subjects, licence deprivation, detention
+python deadlines.py          # 14 cases: working days, "долоо хоног" = week, suspensions excluded
+python ingest_legalinfo.py   # article + clause splitting, amendment stripping
+```
+
+Then build the corpus:
+
+```bash
+python fetch_legalinfo.py --out corpus.jsonl
+```
+
+Raw HTML is cached under `.cache/` for 7 days, so re-runs are free and offline.
+The ten law IDs in `LAWS` have been checked with `verify_law_ids.py` (title
+matches, consolidated text, not an amendment act). If you add a law:
+
+```bash
+python find_law_id.py "АВТОТЭЭВРИЙН ТУХАЙ"   # binary-searches legalinfo's title index
+python verify_law_ids.py 29                  # prints the title the id resolves to
+```
+
+legalinfo.mn hosts consolidated texts *and* standalone amendment acts, and an
+amendment act reads exactly like the real law while containing only the changed
+articles. The fetcher warns on `НЭМЭЛТ, ӨӨРЧЛӨЛТ ОРУУЛАХ` in the title, but it
+cannot tell that a complete, valid law is simply the wrong law — three of the
+first seven IDs were. Read the title the verifier prints.
+
+Finally, the benchmark:
+
+```bash
+python eval_retrieval.py --corpus corpus.jsonl --questions questions_answerable.jsonl
+python eval_retrieval.py --corpus corpus.jsonl --questions questions_procedural.jsonl \
+    --models BAAI/bge-m3            # one model at a time; first run downloads it
+```
+
+`questions_answerable.jsonl` is `questions.jsonl` minus the five questions whose
+expected law is not in the corpus; it is roughly half `fact` lookups.
+`questions_procedural.jsonl` is 18 situational / procedure / multi-hop
+questions, the shape the advice product actually has to answer, two of which
+expect a refusal. Only questions with `expected_law` are scored.
+Both retrieval arms index `heading_path + text`, which is exactly what
+`embed_load.py` stores and `HybridRetriever` searches, so the numbers describe
+the production configuration.
+
+Qwen3-Embedding ships with a 32k context window; the script caps it at 512
+(`--max-seq-length`) because on CPU the full window turned one model into a
+seven-hour run (see `eval2.log`).
+
+Remember the numbers are against **synthetic** questions and tell you the
+pipeline works, not which model to pick. Replace the question set with real
+logged questions before trusting recall@10.
+
+---
+
+## Part 2 — Running the stack
+
+```bash
+export DB_PASSWORD=change-me      # optional; defaults to 'traffic'
+docker compose up -d db redis tei
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 002_deadlines.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 003_review.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 004_sanctions.sql
+psql postgresql://traffic:traffic@localhost:5432/traffic -c '\dt'   # sanity
+
+python embed_load.py --corpus corpus.jsonl     # refuses to run without 004
+```
+
+`init.sql` runs only when the `pgdata` volume is created; 002, 003 and 004
+are applied by hand after it, in that order. After a schema change:
+`docker compose down -v && docker compose up -d db`, then re-apply 002–004.
+
+TEI on CPU needs about 3.5 GB of RAM while it loads bge-m3 and 2–2.7 GB
+afterwards. Under Docker Desktop's default 8 GB VM, with other containers
+running, its default `--max-batch-tokens` is killed during warm-up (exit 137);
+`--max-batch-tokens 2048 --auto-truncate` loads.
+
+`embed_load.py` writes chunks *and* parsed penalty and deadline rows, each
+attributed to the хэсэг it came from. `calculatePenalty` and `getDeadlines`
+serve them as parsed, labelled as estimates (decision 3: nobody on the police
+side verifies rows, and the product promises an estimate, not a ruling). The
+numbers still come from the tables and never from the model reading
+number-words, so the parsers are what to spot-check after a load:
+
+```sql
+SELECT * FROM review_queue WHERE kind='deadline' ORDER BY law_id, article;
+SELECT article, part, subject, unit_count, raw_excerpt
+FROM penalty WHERE law_id='zorchil' AND article='14.7' ORDER BY part;
+```
+
+When no row matches the requested subject, the tool falls back to rows the
+parser tagged `unknown` and returns `subject='unknown'` so the model hedges.
+`verified_by` / `verified_at` remain as optional bookkeeping for anyone who
+does check a row; they no longer gate anything. Reloading a chunk deletes and
+re-inserts its penalty rows, which clears that bookkeeping.
+
+Generation:
+
+```bash
+docker compose --profile gpu up -d llm     # needs an NVIDIA GPU; serves Qwen/Qwen3-8B
+```
+
+Decision 1 rules out hosted third-party models: citizen questions must not
+leave Mongolia, in development as well as in production. `LLM_BASE_URL` /
+`LLM_API_KEY` exist so the backend can point at a *separate on-prem*
+OpenAI-compatible server (another vLLM box on the local network), nothing
+else. So Phase 1 needs a GPU before generation can be tested at all. Retrieval
+can still be worked on without one, since the benchmark and `HybridRetriever`
+never touch the model. Mongolian output quality is therefore capped by what
+Qwen3-8B can do; budget prompt-engineering time accordingly.
+
+---
+
+## Layout
+
+```
+init.sql                  pgvector + pg_trgm schema, penalties, config, audit log
+002_deadlines.sql         migration: deadline, procedure, review_queue (apply after init.sql)
+003_review.sql            migration: two-stage review columns, review_queue v2, review_progress
+004_sanctions.sql         migration: licence deprivation + detention on penalty rows, review_queue v3
+docker-compose.yml        db, redis, tei, reranker (profile), llm (profile), backend (profile)
+
+fetch_legalinfo.py        legalinfo.mn -> corpus.jsonl  (LAWS table lives here)
+ingest_legalinfo.py       article / clause splitter, amendment stripping
+penalties.py              Mongolian number-words -> unit counts
+deadlines.py              filing / payment windows -> value, unit, working vs calendar, trigger
+find_law_id.py            locate a lawId by title
+verify_law_ids.py         confirm what a lawId points at
+embed_load.py             corpus.jsonl -> Postgres via TEI (chunks, penalties, deadlines)
+eval_retrieval.py         Phase 0 benchmark (BM25 char n-grams, dense, RRF hybrid)
+mn_penalty_parse.py       SUPERSEDED by penalties.py; kept for the failing case it documents
+
+corpus.jsonl              generated; 10 laws, ~2.1k chunks
+questions.jsonl           60 synthetic eval questions (colloquial + legal register)
+questions_answerable.jsonl  the 55 whose expected law is in the corpus
+questions_procedural.jsonl  18 situational / procedure / multi-hop questions (advice shape)
+term_map.json             colloquial -> legal terminology, for query rewriting
+
+COLLECTING_QUESTIONS.md   intake guide + label schema for real questions
+COLLECTING_QUESTIONS_ADDENDUM.md  corrected target mix for the advice product
+INSTITUTIONAL_QUESTIONS.md  the three decisions and the questions as sent
+
+backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
+  src/main/java/mn/police/assistant/
+    TrafficAssistantApplication.java
+    chat/ChatController       POST /api/chat, POST /api/chat/stream (SSE)
+    chat/ChatService          Mongolian system prompt, tool wiring, parsing
+    chat/ToolLedger           what the tools returned during one request
+    chat/AnswerValidator      answer checked against the ledger; failures refuse
+    chat/AnswerContract       the JSON shape the model must return
+    retrieval/HybridRetriever dense + trigram, RRF, exact article lookup
+    retrieval/EmbeddingClient TEI /embed client
+    tools/LawTools            searchLaw, getArticle, calculatePenalty, escalateToHuman
+    tools/ProcedureTools      getDeadlines, getProcedure
+    review/ReviewController   /api/review/{queue,progress,decide,undo}
+  src/main/resources/application.yml       app.review.gate / app.branding.official switches
+  src/main/resources/static/review.html    the review desk
+```
+
+There is no `.env.example` and no hosted-model fallback: decision 1 forbids
+sending a citizen question to any server outside Mongolia, in development as
+well as production. Sign-off is done on the review desk, never by hand-editing
+`verified_by`.
+
+### Backend status
+
+The backend builds and its tests pass (`cd backend && mvn test`). Unit tests
+need nothing running. The `*DbTest` classes need a loaded database and run
+only when told where it is:
+
+```bash
+cd backend
+mvn test                                                   # unit tests
+IT_DB_URL=jdbc:postgresql://127.0.0.1:5432/traffic mvn test   # + tools, review view, full chat flow
+IT_DB_URL=... IT_TEI_URL=http://127.0.0.1:8081 mvn test -Dtest=RetrievalBenchmarkTest
+```
+
+`ChatFlowDbTest` drives the whole path — Spring AI's OpenAI client, real tool
+calls against the database, the ledger, validation, both endpoints — with a
+scripted stand-in for the model server, so it needs no GPU.
+`GenerationProbeTest` replays the final turn against a real model server
+(`IT_LLM_URL`) and reports parse rate, validator verdict and script mix.
+
+Still to write: `ScriptGuard` (reject code-switched answers), PII redaction,
+the `qa_log` writer, and `web/`. Until the `qa_log` writer exists nothing is
+stored, and the review queue's "most asked first" ordering has no data.
+
+`web/` does not exist. Consume `POST /api/chat` with `{"text": "..."}`, which
+returns `AnswerContract` — render `citations[]` as cards linking to
+legalinfo.mn, `penalty` as a separate block headed «Тооцоолсон хэмжээ» (with
+licence deprivation and the detention alternative when present), and
+`deadlines` as their own block that always shows the day basis and, when
+`triggerEventMn` is null, an explicit "confirm the start date with the office".
+Show `disclaimer` under every answer. `POST /api/chat/stream` sends `progress`
+events (`{"step": "Хууль тогтоомжоос хайж байна"}`) while tools run and then one
+`answer` event with the same validated contract. It never streams model
+tokens: they are unvalidated, and an amount shown and then withdrawn has
+still been read. A 503 means the model server is down, not "no answer".
+
+## Advice pivot — what changed and why
+
+| File | Change |
+|---|---|
+| `deadlines.py` | New. Deadline extraction, 7 self-tests |
+| `002_deadlines.sql` | New. `deadline`, `procedure`, `review_queue` |
+| `embed_load.py` | Also writes deadline rows, per хэсэг |
+| `AnswerContract.java` | Reshaped: `immediateSteps`, `options`, `deadlines`, `disclaimer` |
+| `ProcedureTools.java` | New. `getDeadlines`, `getProcedure` |
+| `ChatService.java` | Advice-framed prompt; rejects uncited options |
+| `questions_procedural.jsonl` | 18 situational / procedural questions |
+| `COLLECTING_QUESTIONS_ADDENDUM.md` | Corrected target mix |
+
+**The advice line.** The service says what the options are and what each costs
+in time and money. It does not say which to pick. "You should appeal, you have
+a good case" is counsel on the facts of someone's matter: it is in no article,
+cannot be cited, and is indefensible when the appeal fails.
+`hasUncitedOptions()` makes an uncited option set a hard validation failure,
+since that is precisely where ungrounded advice would appear.
+
+**Why deadlines are parsed, not read from prose.** Same reasons as fines, plus
+two of their own. `долоо хоног` reads literally as "seven days" but is the
+Mongolian word for *week*, so `хоёр долоо хоногийн дотор` (two weeks) naively
+parses as 2 and 7. And working days are not calendar days: conflating them
+shifts a five-day window by two days on a real calendar. Both are stored
+explicitly and both are covered by tests.
+
+**Under decision 3 deadlines are estimates too.** The pivot as first drafted
+had `getDeadlines` refuse unverified rows. With no named verifier that would
+mean the tool never returns anything, so it now serves rows as parsed, and the
+prompt and contract require the answer to say the window is read from the law
+text and to tell the person to confirm the start date when the trigger is
+missing. A wrong appeal window is worse than a wrong fine, which makes
+`deadlines.py` the parser to keep extending, and `review_queue` the team's own
+spot-check list after every load.
+
+**Procedures are authored, not extracted, and not by the police.** "Which
+office, which documents" appears in no law. The `procedure` table holds
+team-written steps from published guidance; `getProcedure` serves only rows a
+second person has reviewed, and returns nothing otherwise, so the model says
+"no procedure found" instead of inventing one. The table is empty today.
+
+## Institutional answers — two versions, one switch
+
+Two sets of answers to the three institutional questions were recorded on
+2026-09-03. The first (top of `INSTITUTIONAL_QUESTIONS.md`): data stays in
+Mongolia, **no** police branding, **no** human verifier. The second (arrived
+later, with `003_review.sql`): data stays in Mongolia, branding **approved**,
+**a police official will do the legal sign-off**. They agree on data
+residency and disagree on the other two.
+
+Neither derived file is the source. The code does not pick: both regimes are
+implemented and selected in `application.yml`, and each default is the one
+whose failure mode is safer while the email reply has not been re-read.
+
+| Property | Default | true | false |
+|---|---|---|---|
+| `app.review.gate` | **true** | `calculatePenalty` / `getDeadlines` serve only rows an official signed off; rejected rows never | serve rows as parsed, labelled as estimates |
+| `app.branding.official` | **false** | assistant speaks for the traffic police; official disclaimer | independent tool; "not the police" disclaimer |
+
+Gate on means the product is silent on every fine and deadline until the
+review desk has been used — silence is the safe failure. Branding off means
+no claim of police authority until that authority is confirmed in writing.
+Open the actual reply, settle both, and delete the losing column.
+
+### Two-stage review
+
+`003_review.sql` splits sign-off:
+
+- `qa_by` / `qa_at` — developer. Did the parser read the text correctly?
+  Filters parse garbage so the official never sees it. Does **not** open the
+  gate. A developer checking their own parser is QA, not authorisation: the
+  500-read-as-600, part-6-stored-as-part-1 and officer's-appeal-as-citizen's
+  bugs were all found by the person who wrote the parser, which shows the
+  check has value and also that it is not sufficient.
+- `verified_by` / `verified_at` — police official. Right provision, still in
+  force, applied this way in practice. Only this makes a row servable.
+
+Rejected rows (`rejected_at`) leave the queue permanently and are never served.
+`embed_load.py` carries all of these decisions across a reload by matching
+rows on (part, subject, amount) or (part, kind, duration), so a re-parse does
+not throw the official's work away.
+
+**The review desk** is `review.html`, backed by `ReviewController` at
+`/api/review/*`. Number keys drive it — `1` accept, `2` reject, `3` skip,
+`0` undo — because the reviewer's keyboard is Cyrillic and letter shortcuts
+would land on the wrong key. In the legal stage the queue shows only rows that
+passed developer QA. It orders by how often the article is cited in `qa_log`,
+which is empty until the chat flow runs, so **today it is article-number
+order**; the frequency ordering only starts paying off once real questions
+are logged. `review_progress` shows how much of the product is open. The
+endpoints have no authentication: keep them on the office network or behind a
+proxy login.
+
+Do the developer QA pass yourself before the official sits down. Handing them
+raw parser output spends their scarcest resource on work you can do. The 20
+deadline rows and the 14.7 penalty rows checked in the run log below are the
+first candidates for `qa_pass`.
+
+### What data residency invalidates
+
+Earlier advice was to run Phase 1 against a hosted API so retrieval quality
+and Mongolian generation quality could be debugged separately. That option is
+gone, and both answer sets agree on it. Consequences:
+
+- GPU procurement moves earlier and becomes blocking.
+- Measure Mongolian generation quality on its own before wiring the chat flow:
+  run the same 20 prompts through Qwen3 and a second candidate and compare
+  code-switching rates. `ScriptGuard.isMongolian()` (still to write) is that
+  judgment, so the harness is a loop around it.
+- Bake models into the images and set `HF_HUB_OFFLINE=1`; nothing should pull
+  from Hugging Face at runtime (note in `docker-compose.yml`).
+- Confirm Postgres, TEI and vLLM are all hosted in-country, not just the app.
+
+## Design decisions worth knowing before you change them
+
+**Lexical search uses `pg_trgm`, not `tsvector`.** Postgres has no Mongolian
+text search configuration. The `simple` config does no stemming, so `хууль`,
+`хуулийн` and `хуулиар` become three unrelated lexemes and a query for one
+misses the other two. Trigram `word_similarity` recovers the shared stem.
+`word_similarity` specifically, not `similarity` — the latter penalises long
+documents so hard a 3000-character article never clears threshold.
+
+**Retrieval is raw `JdbcClient`, not Spring AI's `VectorStore`.** VectorStore
+gives similarity search and metadata filters; it gives you no second lexical arm
+and no control over fusion. For Mongolian the lexical arm isn't optional.
+
+**Fusion is RRF, not weighted score blending.** Cosine and trigram similarity
+aren't on comparable scales and the right weight shifts per query. Rank fusion
+avoids the calibration problem.
+
+**Chunks are articles, not token windows.** Хууль are split on `N дугаар зүйл`;
+Замын хөдөлгөөний дүрэм is a Government resolution numbered `12.1.` with no
+зүйл marker, so it is split on top-level clauses instead. Long articles are
+sub-chunked on хэсэг with the article heading repeated in every piece.
+Amendment annotations (`/Энэ хэсгийг 2020 оны ... хуулиар нэмсэн./`) are
+pulled into metadata and stripped from the embedded text.
+
+**The fetcher cuts each page at the Speaker's signature.** legalinfo.mn appends
+the English translation after `МОНГОЛ УЛСЫН ИХ ХУРЛЫН ДАРГА ...`, and a naive
+extraction swallows all of it into the last Mongolian article. Before this cut
+a quarter of the corpus was English, and Иргэний хууль alone contributed ~300
+chunks of it. Articles inserted by amendment keep their superscript
+(`12¹ дүгээр зүйл` is neither article 12 nor 12.1); the exact-lookup tool
+accepts `12^1` and `12-1` as spellings of it.
+
+**Fine amounts never come from the model.** They're spelled out in the law as
+Mongolian number-words (`арван таван нэгжтэй тэнцэх хэмжээний төгрөг`) and
+denominated in нэгж. The MNT value of one нэгж lives in `config`, not in code
+and not in the corpus. It is 1,000₮ per Зөрчлийн тухай хууль 3.4.3; article 3.4
+was amended with effect from 2026-11-01, so re-read it then. What the tool
+returns is served as an estimate (decision 3): the point of the table is that
+the estimate is the law's own number times the statutory unit, not a model's
+reading of number-words.
+
+This is enforced, not requested. Every tool call during a request is recorded
+in a `ToolLedger`; `AnswerValidator` refuses the answer if its penalty or a
+deadline differs from what a tool returned, if it cites a chunk no tool
+returned, or if the prose mentions a ₮ / нэгж amount or a day/month/year
+duration that no tool returned. On success the penalty and deadlines served
+are the ledger's own objects, so a figure the model retyped never reaches the
+citizen. A prompt rule ("copy the tool's values") makes refusals rarer; the
+validator is what makes them safe.
+
+**The system prompt is in Mongolian.** Prompting in English and expecting
+Mongolian output is the biggest driver of code-switching, which is a documented
+weakness for low-resource languages and hits Mongolian particularly hard.
+`ScriptGuard` catches what the prompt doesn't.
+
+**PII is redacted at the boundary.** People paste plate numbers and register
+numbers when describing an accident. Хүний хувийн мэдээлэл хамгаалах тухай хууль
+applies the moment you store them.
+
+## Phase 0 run log — 2026-09-03
+
+Steps 1–4 of the plan were executed on this machine (12-core CPU, no GPU).
+
+**Step 1 — parsers.** 7 penalty cases and the splitter self-tests pass.
+
+**Step 2 — corpus spot-check.** Part counts on the legalinfo page vs the
+corpus, for 8 articles across 5 laws: all match. Зөрчлийн тухай хууль 14.7
+shows 62 parts on the page and 62 in the corpus. (The first run of this check
+found 53 — the splitter was collapsing newlines and hiding part numbers that
+followed an amendment note. Fixed; the check is what caught it.)
+
+**Step 3 — load and penalty rows.** 2099 chunks embedded (bge-m3 via TEI) and
+2474 penalty rows parsed. Rows are attributed to the part they came from, not
+to the sub-chunk's first part. For 14.7 parts 1–10, every unit count matches
+the article text; part 5.3 is tagged `unknown` because the sentence says
+"торгох" without naming "хүнийг". `mnt_per_unit` is sourced (3.4.3), no longer
+a placeholder. No row is marked verified, and under decision 3 none needs to
+be: the calculator serves the parsed range as an estimate. Subject breakdown:
+1097 individual, 1057 legal_entity, 319 unknown, 1 permit_holder.
+
+**Step 4 — benchmark** on `questions_answerable.jsonl` (55 synthetic
+questions, recall@10 unless noted):
+
+| Configuration | recall@1 | recall@5 | recall@10 | recall@20 | MRR |
+|---|---|---|---|---|---|
+| BM25 char 3–5-gram | 0.345 | 0.545 | 0.582 | 0.691 | 0.432 |
+| **bge-m3 dense** | **0.491** | **0.727** | **0.800** | **0.855** | **0.613** |
+| bge-m3 + BM25 (RRF) | 0.400 | 0.709 | 0.764 | 0.818 | 0.501 |
+| multilingual-e5-large dense | 0.400 | 0.600 | 0.727 | 0.764 | 0.498 |
+| e5-large + BM25 (RRF) | 0.400 | 0.600 | 0.709 | 0.782 | 0.486 |
+| mpnet-base-v2 dense | 0.364 | 0.491 | 0.564 | 0.673 | 0.427 |
+| mpnet + BM25 (RRF) | 0.436 | 0.600 | 0.673 | 0.727 | 0.508 |
+
+Qwen3-Embedding-0.6B was not run: ~4 min per batch of 16 on CPU, a nine-hour
+job. Benchmark it on a GPU if it matters.
+
+Two things to read from this, both to be re-checked on real questions:
+
+- bge-m3 is the self-hostable model to start with, and it is the one TEI is
+  already serving.
+- Adding the character-n-gram BM25 arm **lowers** bge-m3's recall under RRF.
+  The lexical arm is still needed for exact article-number lookups ("дүрмийн
+  10.4"), but it should not get equal weight in fusion. Before Phase 1, try
+  weighted RRF or route article-number queries to `getArticle` instead of
+  fusing.
+
+**Advice pivot (same day).** `002_deadlines.sql` applied to the running DB
+and `embed_load.py --skip-embed` re-run: 162 deadline rows parsed, each
+attributed to its хэсэг. The first classifier pass labelled the authority's
+"decide within 5 working days" as an appeal window and an insurer's payout
+duty as `pay_fine`; the classifier now reads the verb after the window and
+demotes authority-side duties to `other`. 12 self-tests pass. What it finds
+in the traffic laws:
+
+| Law / article | kind | window |
+|---|---|---|
+| Зөрчил шалган шийдвэрлэх 1.12 (4) | appeal | 5 working days from receipt |
+| Зөрчил шалган шийдвэрлэх 7.7 (1) | appeal, to court | 5 working days from receipt |
+| Зөрчил шалган шийдвэрлэх 7.5 (2), 9.3 (1) | pay_fine (voluntary compliance) | 15 calendar days from receipt |
+| Зөрчил шалган шийдвэрлэх 2.2 (2) | appeal (an official's, to the prosecutor) | 3 working days |
+
+Жолоочийн даатгалын тухай хууль has no fixed-day window for the driver to
+notify the insurer (only the insurer's own 3-day and 10-working-day duties),
+so `notify_insurer` is empty; the answer for question p004 has to come from
+article text, not the table. 147 rows are `other` — mostly authority-side
+duties and non-traffic laws — and are still served if asked for by kind.
+`procedure` is empty; nothing has been authored yet.
+
+**Deadline review, 20 rows against the article text.** All 20 had the right
+number, unit and working/calendar basis. Two had the wrong kind, both in
+Зөрчил шалган шийдвэрлэх: 2.2(2) is an *officer's* 3-day window to appeal the
+prosecutor and was labelled `appeal` (the plausible-wrong case); 1.12(2) is
+the citizen's real 5-working-day filing window, written as list items after a
+colon, and was missed. Fixed: an official appellant demotes the row to
+`other`, and the deadline parser now sees whole top-level parts so it can read
+a list head. Two more rows (14¹.10 licence-test validity, 17.3 foreign-licence
+validity) are validity periods rather than filing windows; they stay `other`,
+which the tool only returns when asked for that kind. 14 self-tests, four of
+them real legalinfo sentences.
+
+Final traffic-law rows: appeal 1.12(2) and 1.12(4) 5 working days from
+receipt, 7.7(1) 5 working days to court, pay_fine 7.5(2) and 9.3(1) 15
+calendar days from receipt. 156 rows overall.
+
+**Coverage.** The spot-check laws were zorchil, zamiin_ab, durem, daatgal,
+eruugiin. Зөрчил шалган шийдвэрлэх, now the primary law, was checked article
+by article against the page: chapters 1–10 complete, 74 articles, 114 chunks,
+and 127k of the page's 160k characters of article text survive into the
+corpus — the rest is amendment notes (moved to metadata) and whitespace;
+nothing under 30 characters was dropped. The check also exposed a splitter
+bug: a cross-reference at the start of a line ("16.4 дүгээр зүйлд заасан
+...") was parsed as an article heading, which had produced three phantom
+articles in this law (6.14, 6.28, 16.4) and could in any law. Fixed, corpus
+regenerated (2098 chunks), and only the 16 chunks whose ids changed were
+re-embedded (`embed_load.py --embed-missing`); stale chunks are now deleted
+on load.
+
+**Procedural benchmark** (`questions_procedural.jsonl`, 16 scored, run on
+the 2099-chunk corpus just before the phantom-article fix; `eval5_procedural.log`):
+
+| Configuration | recall@1 | recall@5 | recall@10 | recall@20 | MRR |
+|---|---|---|---|---|---|
+| BM25 char 3–5-gram | 0.312 | 0.562 | 0.688 | 0.938 | 0.437 |
+| bge-m3 dense | 0.562 | 0.750 | 0.750 | 0.812 | 0.632 |
+| bge-m3 + BM25 (RRF) | 0.500 | 0.688 | 0.812 | 0.875 | 0.592 |
+
+Sixteen questions is too few to rank configurations, but the shape differs
+from the fact-lookup set: here the BM25 arm *helps* at recall@10 and @20,
+because situational questions carry procedural vocabulary (гомдол, хугацаа,
+шийтгэвэр) that the character n-grams match directly. Under 0.85 on both
+sets, which by the step 7 thresholds means "add the reranker and the query
+rewriter before touching embedding models" — once there are real questions
+to measure against.
+
+**Review desk (same day, from `new.zip`).** `003_review.sql` applied; the
+02 view had to be dropped first because its column types changed. The 17
+rows already checked by hand in this log (14.7 parts 1–10, the five
+traffic-law deadlines) were marked `qa_pass`; a reload then carried all 17
+marks over, which is the preservation logic working. `review_progress` now
+reads 12 penalty and 5 deadline rows ready for the official, 2462 and 151
+still needing developer QA, nothing signed off. With the default
+`app.review.gate=true` the tools serve nothing until that changes.
+
+**Doc audit (same day).** The two old-layout README copies kept under
+`files/` still told a reader to point the backend at a hosted API "for
+Phase 1" and to sign rows off with a hand-written `UPDATE penalty SET
+verified_by=...`. Both are exactly the breaches the decisions forbid, so the
+directory is deleted rather than annotated; the root README is the only copy.
+`app.branding.official` now defaults to false until the reply is re-read.
+
+**Step 5** needs other people: `COLLECTING_QUESTIONS.md` is the intake guide
+and label schema, `COLLECTING_QUESTIONS_ADDENDUM.md` the corrected target mix. **Step 6** is done: the three questions in
+`INSTITUTIONAL_QUESTIONS.md` were answered on 2026-09-03 and the decisions are
+recorded at the top of that file. **Step 7** runs the same benchmark against
+`questions_real.jsonl` once it exists.
+
+## Changes — 2026-12-22
+
+Fixes from a code review, in the order they were made. Each one was a wrong
+answer a citizen could have been given.
+
+1. **`calculatePenalty` missed fines stored under list items.** It matched
+   `part = '5'` exactly, but the sanction of 14.7 part 5 is stored under its
+   items (`5.3`), so drunk driving returned "no penalty found". Parts now match
+   themselves and their items (`starts_with(part, '5.')`), and `"14.7.5"`,
+   `"5 дахь хэсэг"` and `"5"` all normalise to `5`.
+2. **Fines, deadlines and citations were copied by the model unchecked.** Now
+   checked against the `ToolLedger`, as described under "Fine amounts never
+   come from the model".
+3. **`/api/chat/stream` bypassed validation.** It streamed raw model tokens.
+   It now streams tool progress and then the one validated answer.
+4. **`getDeadlines` without a law filter answered appeals with the civil
+   procedure code** (3-day court appeal windows) and sorted by `value` without
+   the unit. It now defaults to the traffic laws, sorts by days with working
+   days weighted, and returns the deadline id the answer must link.
+5. **Licence deprivation and detention were never parsed.** `penalties.py`
+   reads the sanction clause up to the next `;` or sentence end: deprivation
+   term (fixed, "up to", range or none) and detention days (e.g. 14.7 part 5:
+   400 нэгж, licence 12 months, or detention 7–30 days). `004_sanctions.sql`
+   adds the columns and shows them on the review desk.
+
+Also: the backend is a Maven project with the missing application class,
+`EmbeddingClient`, `ChatController` and a Dockerfile; Qwen3 thinking is
+disabled; the compose TEI service gets the batch limits it needs to start in
+an 8 GB Docker VM.
+
+Not fixed yet: `searchLaw` still cuts each chunk at 1,200 characters and cites
+a sub-chunk by its first part; the review desk's undo clears QA too, its QA
+queue does not skip rows already QA'd, and it ignores failed requests; ports
+5432/6379 are published with default passwords; `ScriptGuard`, PII redaction
+and `qa_log` are unwritten.
+
+## Version notes
+
+Checked against Maven Central and GitHub releases on 2026-09-03:
+
+- Spring Boot `3.5.16`, Spring AI `1.1.8`. Spring AI 1.1.x supports Boot
+  3.4/3.5; Boot 3.4 left OSS support mid-2026.
+- Spring AI `2.0.1` is GA but requires Spring Boot 4 / Framework 7. That is a
+  deliberate migration, not a version bump. Spring AI's tool-calling API has
+  moved between minor versions, so if `@Tool` or `ChatClient.defaultTools()`
+  doesn't compile after an upgrade, check the reference docs first.
+- TEI `cpu-1.9` (latest release 1.9.3). Swap for a CUDA tag in production.
+- vLLM serves `Qwen/Qwen3-8B`. There is no `Qwen3-8B-Instruct` on the Hub.
+  Qwen3 thinks by default. `app.llm.disable-thinking=true` appends Qwen3's
+  `/no_think` switch to the system prompt, and the parser strips everything up
+  to the last `</think>` in case a server or model ignores it.
+
+`vector(1024)` in `init.sql` must match your embedding model's dimension.
+bge-m3 is 1024. Change the model, change the column, recreate the table.

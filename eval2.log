@@ -1,0 +1,7 @@
+854 chunks, 46 labelled questions
+
+bm25-char3-5                                         n= 46  recall@1=0.435  recall@5=0.565  recall@10=0.674  recall@20=0.717  mrr=0.502
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/310 [00:00<?, ?it/s]Loading weights: 100%|██████████| 310/310 [00:00<00:00, 4565.81it/s]
+  (capping max_seq_length 32768 -> 1024)
+Batches:   0%|          | 0/54 [00:00<?, ?it/s]Batches:   2%|▏         | 1/54 [08:05<7:08:57, 485.61s/it]Batches:   4%|▎         | 2/54 [16:22<7:06:22, 491.96s/it]Batches:   6%|▌         | 3/54 [24:40<7:00:49, 495.09s/it]Batches:   7%|▋         | 4/54 [32:55<6:52:33, 495.07s/it]Batches:   9%|▉         | 5/54 [41:25<6:48:43, 500.49s/it]Batches:  11%|█         | 6/54 [49:55<6:42:51, 503.57s/it]Batches:  13%|█▎        | 7/54 [58:23<6:35:41, 505.14s/it]

@@ -1,0 +1,100 @@
+# Fully self-hosted stack. No outbound calls at runtime: citizen questions must
+# not leave Mongolia (INSTITUTIONAL_QUESTIONS.md, decision 1). The only outbound
+# traffic is model-weight downloads from Hugging Face on first start of tei /
+# reranker / llm, which carry no user data.
+#
+# Before production: bake the weights into the images (or pre-populate the
+# hfcache volume from an in-country mirror) and set HF_HUB_OFFLINE=1 on tei,
+# reranker and llm so nothing can pull at runtime; and confirm db, tei and
+# llm themselves run on in-country hosts, not just the backend.
+#
+#   docker compose up -d db redis tei
+#   docker compose up -d llm      # needs an NVIDIA GPU; see notes in README
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: traffic
+      POSTGRES_USER: traffic
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-traffic}
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only on first start of an EMPTY pgdata volume. To re-apply a
+      # schema change: docker compose down -v && docker compose up -d db
+      - ./init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traffic -d traffic"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    command: ["redis-server", "--save", "60", "1"]
+    volumes: [redisdata:/data]
+
+  # Embeddings + reranking. CPU image works for development; swap the tag for
+  # a CUDA one in production. Model must match vector(1024) in init.sql.
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    # --max-batch-tokens 2048: the default warm-up batch is killed for memory
+    # in Docker Desktop's 8 GB VM; corpus chunks are well under 2048 tokens.
+    command: ["--model-id", "BAAI/bge-m3", "--max-client-batch-size", "32",
+              "--max-batch-tokens", "2048", "--auto-truncate"]
+    ports: ["8081:80"]
+    volumes: [hfcache:/data]
+
+  reranker:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
+    ports: ["8082:80"]
+    volumes: [hfcache:/data]
+    profiles: ["rerank"]
+
+  # Generation. Decision 1 rules out hosted third-party models, in development
+  # as well as production. LLM_BASE_URL may point at another SELF-HOSTED
+  # OpenAI-compatible server (a separate on-prem vLLM box), nothing else. vLLM
+  # speaks the OpenAI protocol, so Spring AI's openai starter works unchanged.
+  #
+  # Qwen/Qwen3-8B is the post-trained chat model (there is no "-Instruct"
+  # variant on the Hub; the base checkpoint is Qwen3-8B-Base). Its thinking
+  # mode is on by default, which doubles latency for a chatbot. The backend
+  # appends Qwen3's "/no_think" switch to the system prompt
+  # (app.llm.disable-thinking) and strips any <think> block before parsing.
+  llm:
+    image: vllm/vllm-openai:v0.10.1
+    command: >
+      --model Qwen/Qwen3-8B
+      --max-model-len 16384
+      --gpu-memory-utilization 0.90
+      --enable-auto-tool-choice
+      --tool-call-parser hermes
+    ports: ["8000:8000"]
+    volumes: [hfcache:/root/.cache/huggingface]
+    profiles: ["gpu"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+  # Spring Boot backend (backend/Dockerfile). Needs db loaded (init.sql +
+  # 002–004 + embed_load.py), tei, and an OpenAI-compatible model server:
+  #   docker compose --profile app up -d backend
+  backend:
+    build: ./backend
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/traffic
+      SPRING_DATASOURCE_USERNAME: traffic
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-traffic}
+      SPRING_DATA_REDIS_HOST: redis
+      APP_EMBEDDING_BASE_URL: http://tei:80
+      APP_RERANK_BASE_URL: http://reranker:80
+      SPRING_AI_OPENAI_BASE_URL: ${LLM_BASE_URL:-http://llm:8000}
+      SPRING_AI_OPENAI_API_KEY: ${LLM_API_KEY:-not-needed}
+    ports: ["8080:8080"]
+    profiles: ["app"]
+
+volumes: {pgdata: {}, redisdata: {}, hfcache: {}}

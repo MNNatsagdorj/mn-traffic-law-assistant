@@ -1,0 +1,57 @@
+# Backend configuration.
+#
+# Two switches encode the institutional answers. They exist because two
+# versions of those answers were received on 2026-09-03 (see
+# INSTITUTIONAL_QUESTIONS.md) and the source email has not been re-read yet.
+# Each default is the one whose failure mode is safer while that is unsettled.
+app:
+  review:
+    # true  = calculatePenalty / getDeadlines serve ONLY rows an official has
+    #         signed off (verified_at set, rejected_at null). Requires
+    #         003_review.sql. The product is silent on fines and deadlines until
+    #         the review desk has been used. Default: silence is the safe failure.
+    # false = serve rows as parsed, labelled as estimates (the earlier
+    #         "no verifier" answer).
+    gate: true
+  branding:
+    # true  = the assistant speaks as the traffic police's information service
+    #         and uses the official disclaimer.
+    # false = independent information tool with the "not the police" disclaimer.
+    #         Default: a wrong claim of police authority is worse than a missing one.
+    official: false
+  embedding:
+    # TEI serving the same model embed_load.py used (bge-m3). The compose
+    # backend profile sets APP_EMBEDDING_BASE_URL=http://tei:80.
+    base-url: ${APP_EMBEDDING_BASE_URL:http://localhost:8081}
+    dim: 1024
+  llm:
+    # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
+    # roughly doubles latency; ChatService strips a <think> block either way.
+    disable-thinking: true
+
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/traffic}
+    username: ${SPRING_DATASOURCE_USERNAME:traffic}
+    password: ${SPRING_DATASOURCE_PASSWORD:traffic}
+  ai:
+    # Only the chat model is used. The OpenAI starter would otherwise also
+    # create embedding, image, audio and moderation clients.
+    model:
+      embedding: none
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+    # A local model is slow, not flaky: the default of 10 attempts with
+    # back-off turns one slow answer into a ten-minute hang.
+    retry:
+      max-attempts: 2
+    openai:
+      base-url: ${SPRING_AI_OPENAI_BASE_URL:http://localhost:8000}
+      api-key: ${SPRING_AI_OPENAI_API_KEY:not-needed}
+      chat:
+        options:
+          model: Qwen/Qwen3-8B
+          temperature: 0.2

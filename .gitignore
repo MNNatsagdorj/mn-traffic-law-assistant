@@ -1,0 +1,26 @@
+# Fetched legalinfo.mn pages; rebuilt by fetch_legalinfo.py
+.cache/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Maven build output
+backend/target/
+
+# Run logs. The eval logs are kept: the README cites them as the benchmark record.
+*.log
+!eval*.log
+
+# Source bundles the files were unpacked from
+*.zip
+
+# Local environment and editor files
+.env
+.env.*
+.idea/
+.vscode/
+*.iml
+.claude/settings.local.json

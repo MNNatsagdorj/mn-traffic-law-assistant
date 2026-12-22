@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Хянан баталгаажуулах</title>
+<style>
+  /* A verification desk, not a dashboard. Two things are in tension on every
+     screen — what the machine read, and what the law says — so the layout is
+     that opposition and nothing else competes with it. Number keys drive the
+     decisions because the reviewer's keyboard is Cyrillic and letter shortcuts
+     would land on the wrong key. */
+  :root{
+    --paper:#FCFCFA; --ink:#16181D; --muted:#5C6370; --rule:#D3D6DC;
+    --seal:#12386B; --approve:#14603F; --reject:#9B2226; --qa:#6B4E16;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  header{
+    display:flex; align-items:baseline; gap:24px; flex-wrap:wrap;
+    padding:14px 28px; border-bottom:1px solid var(--rule);
+  }
+  h1{font:600 16px/1 inherit; margin:0; letter-spacing:.01em}
+  header input,header select{
+    font:inherit; padding:5px 8px; border:1px solid var(--rule);
+    background:#fff; color:var(--ink); border-radius:2px;
+  }
+  header input:focus,header select:focus{outline:2px solid var(--seal); outline-offset:1px}
+  .count{margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums}
+
+  main{display:grid; grid-template-columns:300px 1fr; gap:0; min-height:calc(100vh - 132px)}
+  @media(max-width:820px){main{grid-template-columns:1fr}}
+
+  /* Left: the machine's claim. The numeral is the one loud element. */
+  .claim{padding:32px 28px; border-right:1px solid var(--rule)}
+  .cite{font:500 13px/1.4 inherit; color:var(--seal); margin-bottom:28px}
+  .cite a{color:inherit}
+  .value{
+    font:400 72px/.9 Georgia,"Times New Roman",serif;
+    font-variant-numeric:lining-nums; letter-spacing:-.02em;
+  }
+  .unit{font:400 17px/1.4 Georgia,serif; color:var(--muted); margin-top:6px}
+  .detail{
+    margin-top:22px; padding-top:14px; border-top:1px solid var(--rule);
+    color:var(--muted); font-size:13px; word-break:break-word;
+  }
+  .excerpt{
+    margin-top:14px; font:400 13px/1.6 Georgia,serif; color:var(--ink);
+  }
+
+  /* Right: the law, set as a document. */
+  .source{padding:32px 36px; max-width:74ch}
+  .heading{font:600 14px/1.4 inherit; color:var(--muted); margin-bottom:16px}
+  .text{font:400 16px/1.75 Georgia,"Times New Roman",serif; white-space:pre-wrap}
+  mark{
+    background:rgba(18,56,107,.08); border-bottom:2px solid var(--seal);
+    color:inherit; padding:1px 0;
+  }
+
+  footer{
+    position:sticky; bottom:0; background:var(--paper);
+    border-top:1px solid var(--rule); padding:12px 28px;
+    display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+  }
+  button{
+    font:500 14px/1 inherit; padding:10px 16px; border:1px solid var(--rule);
+    background:#fff; color:var(--ink); border-radius:2px; cursor:pointer;
+  }
+  button:hover{border-color:var(--ink)}
+  button:focus-visible{outline:2px solid var(--seal); outline-offset:2px}
+  button b{font-weight:700; color:var(--muted); margin-right:7px}
+  #ok{border-color:var(--approve); color:var(--approve)}
+  #no{border-color:var(--reject); color:var(--reject)}
+  #ok.qa{border-color:var(--qa); color:var(--qa)}
+  .hint{margin-left:auto; color:var(--muted); font-size:13px}
+  .empty{padding:64px 28px; color:var(--muted); grid-column:1/-1}
+  .bar{height:2px; background:var(--rule)}
+  .bar i{display:block; height:100%; background:var(--seal); width:0; transition:width .2s}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Хянан баталгаажуулах</h1>
+  <label>Хянагчийн нэр <input id="who" placeholder="Овог нэр" autocomplete="name"></label>
+  <select id="stage">
+    <option value="legal">Хууль зүйн баталгаа</option>
+    <option value="qa">Хөгжүүлэгчийн шалгалт</option>
+  </select>
+  <select id="kind">
+    <option value="">Бүгд</option>
+    <option value="deadline">Хугацаа</option>
+    <option value="penalty">Торгууль</option>
+  </select>
+  <span class="count" id="count"></span>
+</header>
+<div class="bar"><i id="bar"></i></div>
+
+<main id="main"></main>
+
+<footer>
+  <button id="ok"><b>1</b><span id="okLabel">Зөв</span></button>
+  <button id="no"><b>2</b>Буруу</button>
+  <button id="skip"><b>3</b>Алгасах</button>
+  <button id="undo"><b>0</b>Буцаах</button>
+  <span class="hint" id="hint"></span>
+</footer>
+
+<script>
+const $ = s => document.querySelector(s);
+let rows = [], i = 0, last = null;
+
+const who = () => $('#who').value.trim();
+$('#who').value = localStorage.getItem('reviewer') || '';
+$('#who').addEventListener('input', e => localStorage.setItem('reviewer', e.target.value));
+
+async function load(){
+  const q = new URLSearchParams({stage:$('#stage').value, limit:'80'});
+  if ($('#kind').value) q.set('kind', $('#kind').value);
+  const r = await fetch('/api/review/queue?' + q);
+  rows = r.ok ? await r.json() : [];
+  i = 0; render();
+}
+
+function mark(text, excerpt){
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  if (!excerpt) return esc(text);
+  // The stored excerpt comes from whitespace-normalised text, so match loosely
+  // and fall back to no highlight rather than showing a wrong span.
+  const needle = excerpt.trim().replace(/\s+/g,' ');
+  const flat = text.replace(/\s+/g,' ');
+  const at = flat.indexOf(needle);
+  if (at < 0) return esc(text);
+  return esc(flat.slice(0,at)) + '<mark>' + esc(flat.slice(at, at+needle.length))
+       + '</mark>' + esc(flat.slice(at+needle.length));
+}
+
+function render(){
+  const isQa = $('#stage').value === 'qa';
+  $('#ok').classList.toggle('qa', isQa);
+  $('#okLabel').textContent = isQa ? 'Уншилт зөв' : 'Баталгаажуулах';
+  $('#hint').textContent = isQa
+    ? 'Систем хуулийн бичвэрийг зөв уншсан эсэхийг шалгана.'
+    : 'Энэ заалт зөв эсэх, одоо хүчинтэй эсэхийг баталгаажуулна.';
+
+  const row = rows[i];
+  if (!row){
+    $('#main').innerHTML = '<p class="empty">Хянах мөр байхгүй байна.</p>';
+    $('#count').textContent = ''; $('#bar').style.width = '0';
+    return;
+  }
+  $('#count').textContent = (i+1) + ' / ' + rows.length;
+  $('#bar').style.width = ((i / rows.length) * 100) + '%';
+
+  const url = row.source_url || '#';
+  $('#main').innerHTML = `
+    <section class="claim">
+      <div class="cite"><a href="${url}" target="_blank" rel="noopener">
+        ${row.article} дугаар зүйл${row.part ? '.' + row.part : ''}</a>
+        · ${row.law_id}</div>
+      <div class="value">${row.value}</div>
+      <div class="unit">${row.value_unit || ''}</div>
+      <div class="detail">${row.detail || ''}</div>
+      <div class="excerpt">${(row.raw_excerpt||'').replace(/[<>&]/g,'')}</div>
+    </section>
+    <section class="source">
+      <div class="heading">${row.heading_path || ''}</div>
+      <div class="text">${mark(row.article_text || '', row.raw_excerpt)}</div>
+    </section>`;
+}
+
+async function decide(action){
+  const row = rows[i];
+  if (!row) return;
+  if (!who()){ $('#who').focus(); return; }
+  let reason = null;
+  if (action === 'reject'){
+    reason = prompt('Юу буруу байна вэ? (заавал биш)') || '';
+  }
+  await fetch('/api/review/decide', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({kind:row.kind, rowId:row.row_id, action, reviewer:who(), reason})
+  });
+  last = row; i++; render();
+}
+
+$('#ok').onclick   = () => decide($('#stage').value === 'qa' ? 'qa_pass' : 'approve');
+$('#no').onclick   = () => decide('reject');
+$('#skip').onclick = () => { i++; render(); };
+$('#undo').onclick = async () => {
+  if (!last) return;
+  await fetch('/api/review/undo', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({kind:last.kind, rowId:last.row_id})});
+  i = Math.max(0, i-1); last = null; render();
+};
+$('#stage').onchange = load;
+$('#kind').onchange = load;
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = {'1':'#ok','2':'#no','3':'#skip','0':'#undo'}[e.key];
+  if (k){ e.preventDefault(); $(k).click(); }
+});
+
+load();
+</script>
+</body>
+</html>

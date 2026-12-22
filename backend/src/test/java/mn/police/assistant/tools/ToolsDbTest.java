@@ -1,0 +1,106 @@
+package mn.police.assistant.tools;
+
+import mn.police.assistant.chat.AnswerContract.Deadline;
+import mn.police.assistant.chat.AnswerContract.PenaltyRange;
+import mn.police.assistant.retrieval.HybridRetriever;
+import mn.police.assistant.review.ReviewController;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tools against a loaded database (init.sql + 002–004, embed_load.py run).
+ *   IT_DB_URL=jdbc:postgresql://127.0.0.1:55432/traffic mvn test
+ */
+@EnabledIfEnvironmentVariable(named = "IT_DB_URL", matches = ".+")
+class ToolsDbTest {
+
+    static JdbcClient jdbc;
+
+    @BeforeAll
+    static void db() {
+        var ds = new DriverManagerDataSource(System.getenv("IT_DB_URL"),
+                System.getenv().getOrDefault("IT_DB_USER", "traffic"),
+                System.getenv().getOrDefault("IT_DB_PASSWORD", "traffic"));
+        jdbc = JdbcClient.create(ds);
+    }
+
+    static LawTools law(boolean gate) {
+        return new LawTools(new HybridRetriever(jdbc, null), jdbc, gate, false);
+    }
+
+    @Test
+    void drunkDrivingPartFiveWasUnreachableByExactMatch() {
+        // The fine for part 5 is stored under its last item, 5.3.
+        assertThat(jdbc.sql("SELECT count(*) FROM penalty WHERE law_id='zorchil' "
+                + "AND article='14.7' AND part='5'").query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM penalty WHERE law_id='zorchil' "
+                + "AND article='14.7' AND part='5.3'").query(Integer.class).single()).isPositive();
+    }
+
+    @Test
+    void drunkDrivingIsServedWithLicenceAndDetention() {
+        for (String part : List.of("5", "5.3", "14.7.5")) {
+            PenaltyRange p = law(false).calculatePenalty("zorchil", "14.7", "individual", part, null);
+            assertThat(p).as("part %s", part).isNotNull();
+            assertThat(p.unitsMin()).isEqualTo(400);
+            assertThat(p.unitsMax()).isEqualTo(400);
+            assertThat(p.mntMax()).isEqualTo(400_000L);
+            // 5.3 does not name "хүнийг", so the parser tagged it unknown.
+            assertThat(p.subject()).isEqualTo("unknown");
+            assertThat(p.licenceDeprived()).isTrue();
+            assertThat(p.licenceMonthsMin()).isEqualTo(12);
+            assertThat(p.licenceMonthsMax()).isEqualTo(12);
+            assertThat(p.detentionDaysMin()).isEqualTo(7);
+            assertThat(p.detentionDaysMax()).isEqualTo(30);
+        }
+    }
+
+    @Test
+    void partOneDoesNotSwallowPartsTenToNineteen() {
+        PenaltyRange p1 = law(false).calculatePenalty("zorchil", "14.7", "individual", "1", null);
+        assertThat(p1).isNotNull();
+        assertThat(p1.unitsMax()).isEqualTo(400);
+        // Part 10's item 10.3 is a different offence (unregistered vehicle).
+        PenaltyRange p10 = law(false).calculatePenalty("zorchil", "14.7", "individual", "10", null);
+        assertThat(p10).isNotNull();
+        assertThat(p10.unitsMax()).isEqualTo(50);
+    }
+
+    @Test
+    void gateOnServesNothingUntilAnOfficialSignsOff() {
+        assertThat(law(true).calculatePenalty("zorchil", "14.7", "individual", "5", null)).isNull();
+        assertThat(new ProcedureTools(jdbc, true).getDeadlines("appeal", null, null)).isEmpty();
+    }
+
+    @Test
+    void appealDeadlinesDefaultToTheTrafficPath() {
+        List<Deadline> d = new ProcedureTools(jdbc, false).getDeadlines("appeal", null, null);
+        assertThat(d).isNotEmpty();
+        assertThat(d).allSatisfy(x -> assertThat(x.chunkId()).startsWith("zorchil_shalgan:"));
+        assertThat(d.get(0).value()).isEqualTo(5);
+        assertThat(d.get(0).dayBasis()).isEqualTo("working");
+        assertThat(d).allSatisfy(x -> assertThat(x.id()).isNotNull());
+
+        List<Deadline> civil = new ProcedureTools(jdbc, false).getDeadlines("appeal", "irgenii_heregt", null);
+        assertThat(civil).isNotEmpty()
+                .allSatisfy(x -> assertThat(x.chunkId()).startsWith("irgenii_heregt:"));
+    }
+
+    @Test
+    void reviewDeskShowsTheSanctionsTheOfficialSignsOff() {
+        List<Map<String, Object>> rows = new ReviewController(jdbc).queue("qa", "penalty", 500);
+        assertThat(rows).isNotEmpty();
+        String detail = jdbc.sql("SELECT detail FROM review_queue WHERE kind='penalty' "
+                + "AND law_id='zorchil' AND article='14.7' AND part='5.3'")
+                .query(String.class).single();
+        assertThat(detail).contains("жолоодох эрх хасах: 12 сар").contains("баривчлах: 7–30 хоног");
+    }
+}
