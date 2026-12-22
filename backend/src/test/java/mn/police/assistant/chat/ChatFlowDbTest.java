@@ -56,6 +56,11 @@ class ChatFlowDbTest {
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
         r.add("spring.datasource.url", () -> System.getenv("IT_DB_URL"));
+        // As the backend's role (007_app_role.sql): the owner login, a
+        // superuser in the compose db, switches each connection to it.
+        r.add("spring.datasource.username", () -> System.getenv().getOrDefault("IT_DB_USER", "traffic"));
+        r.add("spring.datasource.password", () -> System.getenv().getOrDefault("IT_DB_PASSWORD", "traffic"));
+        r.add("spring.datasource.hikari.connection-init-sql", () -> "SET SESSION AUTHORIZATION traffic_app");
         r.add("spring.ai.openai.base-url", () -> "http://127.0.0.1:" + llm.getAddress().getPort());
         r.add("app.review.gate", () -> "false");
     }

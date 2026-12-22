@@ -49,9 +49,12 @@ NUM = r"\d+[⁰¹²³⁴⁵⁶⁷⁸⁹]?"
 # The lookahead rejects a cross-reference that happens to start a line:
 # "16.4 дүгээр зүйлд заасан журмаар ..." is a reference to 16.4, not article
 # 16.4, and without it Зөрчил шалган шийдвэрлэх тухай хууль grew a phantom
-# chapter 16.
+# chapter 16. The same goes for a reference list that wraps onto a new line:
+# "11.2 дугаар зүйл, 15.2 дугаар зүйлийн 1 дэх хэсэг ..." (a comma, not the
+# heading's period) — the 2026-12-22 fetch of Зөрчил шалган шийдвэрлэх тухай
+# хууль 1.8 had one, and twelve of its parts became a phantom article 11.2.
 ARTICLE_RE = re.compile(
-    rf"(?m)^\s*({NUM}(?:\.{NUM})?)\s*(дугаар|дүгээр)\s+з[үу]йл(?![а-яөүё])\s*\.?\s*(.*)$"
+    rf"(?m)^\s*({NUM}(?:\.{NUM})?)\s*(дугаар|дүгээр)\s+з[үу]йл(?![а-яөүё])(?!\s*[,;])\s*\.?\s*(.*)$"
 )
 PART_RE = re.compile(rf"(?m)^\s*({NUM}(?:\.{NUM})*)\.\s*(?=\S)")
 
@@ -273,6 +276,7 @@ if __name__ == "__main__":
     # A cross-reference at line start is not an article heading.
     assert ARTICLE_RE.search("16.4 дүгээр зүйлд заасан журмаар шийдвэрлэнэ.") is None
     assert ARTICLE_RE.search("16.4 дүгээр зүйл.Гомдол гаргах") is not None
+    assert ARTICLE_RE.search("11.2 дугаар зүйл, 15.2 дугаар зүйлийн 1 дэх хэсэгт заасан зөрчил;") is None
     # Vowel harmony: the source says "14.11 дүгээр", not "дугаар".
     assert law_recs[0]["heading_path"].startswith("14.11 дүгээр зүйл.")
     assert law_recs[0]["amendment_notes"] and "хуулиар" not in law_recs[0]["text"]

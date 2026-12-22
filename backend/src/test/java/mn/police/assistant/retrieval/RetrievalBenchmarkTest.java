@@ -22,7 +22,8 @@ import java.util.function.Function;
 /**
  * The Phase 0 benchmark, re-run through the code that serves production:
  * HybridRetriever's pgvector dense arm and pg_trgm lexical arm, fused by its
- * RRF. eval_retrieval.py measured a BM25 character-n-gram arm in Python,
+ * RRF at several lexical weights (app.retrieval.lexical-weight; 0 = dense
+ * only, the default). eval_retrieval.py measured a BM25 character-n-gram arm in Python,
  * which is not what the backend runs. Prints a table; asserts nothing.
  *
  *   IT_DB_URL=jdbc:postgresql://127.0.0.1:55432/traffic \
@@ -52,11 +53,10 @@ class RetrievalBenchmarkTest {
                 if (lexical.isEmpty()) lexicalEmpty++;
                 Map<String, List<Chunk>> runs = new LinkedHashMap<>();
                 runs.put("pg_trgm lexical", lexical);
-                runs.put("bge-m3 dense", dense);
+                runs.put("bge-m3 dense (default)", dense);
                 for (double w : new double[]{1.0, 0.5, 0.3, 0.2}) {
-                    String name = "hybrid RRF lex×" + w
-                            + (w == HybridRetriever.LEXICAL_WEIGHT ? " (prod)" : "");
-                    runs.put(name, HybridRetriever.fuse(List.of(dense, lexical), new double[]{1.0, w}, 20));
+                    runs.put("hybrid RRF lexical×" + w,
+                            HybridRetriever.fuse(List.of(dense, lexical), new double[]{1.0, w}, 20));
                 }
                 runs.forEach((name, ranked) ->
                         scores.computeIfAbsent(name, k -> new ArrayList<>()).add(metrics(ranked, q)));

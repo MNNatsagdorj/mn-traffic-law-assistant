@@ -40,4 +40,16 @@ class HybridRetrieverTest {
                 "t", null, 0);
         assertThat(d.citation()).isEqualTo("Замын хөдөлгөөний дүрмийн 12.2");
     }
+
+    @Test
+    void lexicalTermsAreContentWordsNotTheWholeQuestion() {
+        // The whole question as one pattern never cleared word_similarity's
+        // threshold; each content word is matched on its own instead.
+        assertThat(HybridRetriever.lexicalTerms(
+                "Улаан гэрлээр гарсан гэж камерт баригдаад мессеж ирлээ. Хэдэн төгрөгийн торгууль вэ?"))
+                .containsExactly("улаан", "гэрлээр", "гарсан", "камерт", "баригдаад",
+                        "мессеж", "ирлээ", "төгрөгийн", "торгууль");
+        assertThat(HybridRetriever.lexicalTerms("14.7 бол юу вэ?")).isEmpty();
+        assertThat(HybridRetriever.lexicalTerms(null)).isEmpty();
+    }
 }

@@ -4,11 +4,12 @@ import mn.police.assistant.chat.AnswerContract.Deadline;
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
 import mn.police.assistant.retrieval.HybridRetriever;
 import mn.police.assistant.review.ReviewController;
+import com.zaxxer.hikari.HikariDataSource;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.List;
 import java.util.Map;
@@ -16,21 +17,31 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Tools against a loaded database (init.sql + 002–004, embed_load.py run).
+ * Tools against a loaded database (init.sql + 002–007, embed_load.py run),
+ * as the backend's role: the login (a superuser, as the compose db's traffic
+ * is) switches every connection to traffic_app, so a read its grants
+ * (007_app_role.sql) do not cover fails here, not in production.
  *   IT_DB_URL=jdbc:postgresql://127.0.0.1:55432/traffic mvn test
  */
 @EnabledIfEnvironmentVariable(named = "IT_DB_URL", matches = ".+")
 class ToolsDbTest {
 
+    static HikariDataSource ds;
     static JdbcClient jdbc;
 
     @BeforeAll
     static void db() {
-        var ds = new DriverManagerDataSource(System.getenv("IT_DB_URL"),
-                System.getenv().getOrDefault("IT_DB_USER", "traffic"),
-                System.getenv().getOrDefault("IT_DB_PASSWORD", "traffic"));
+        ds = new HikariDataSource();
+        ds.setJdbcUrl(System.getenv("IT_DB_URL"));
+        ds.setUsername(System.getenv().getOrDefault("IT_DB_USER", "traffic"));
+        ds.setPassword(System.getenv().getOrDefault("IT_DB_PASSWORD", "traffic"));
+        ds.setConnectionInitSql("SET SESSION AUTHORIZATION traffic_app");
+        ds.setMaximumPoolSize(2);
         jdbc = JdbcClient.create(ds);
     }
+
+    @AfterAll
+    static void close() { ds.close(); }
 
     static LawTools law(boolean gate) {
         return new LawTools(new HybridRetriever(jdbc, null), jdbc, gate, false);
@@ -96,7 +107,10 @@ class ToolsDbTest {
 
     @Test
     void reviewDeskShowsTheSanctionsTheOfficialSignsOff() {
-        List<Map<String, Object>> rows = new ReviewController(jdbc).queue("qa", "penalty", 500);
+        var developer = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+                .authenticated("dev", null, List.of(
+                        new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_QA")));
+        List<Map<String, Object>> rows = new ReviewController(jdbc).queue("penalty", 500, developer);
         assertThat(rows).isNotEmpty();
         String detail = jdbc.sql("SELECT detail FROM review_queue WHERE kind='penalty' "
                 + "AND law_id='zorchil' AND article='14.7' AND part='5.3'")

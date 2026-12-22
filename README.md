@@ -96,14 +96,46 @@ docker compose up -d db redis tei
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 002_deadlines.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 003_review.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 004_sanctions.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 005_reviewers.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 006_review_history.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 007_app_role.sql
 psql postgresql://traffic:traffic@localhost:5432/traffic -c '\dt'   # sanity
 
 python embed_load.py --corpus corpus.jsonl     # refuses to run without 004
 ```
 
-`init.sql` runs only when the `pgdata` volume is created; 002, 003 and 004
-are applied by hand after it, in that order. After a schema change:
-`docker compose down -v && docker compose up -d db`, then re-apply 002–004.
+`init.sql` runs only when the `pgdata` volume is created; 002–007 are
+applied by hand after it, in that order. After a schema change:
+`docker compose down -v && docker compose up -d db`, then re-apply 002–007.
+`down -v` also deletes `review_event`, the review history: export it first
+once anyone has signed anything off.
+
+The backend logs in as `traffic_app` (007), not as the owner `traffic`. It
+can read what the chat and the desk show and set the review columns, and
+nothing else: no amount, no law text, no unit rate, no `review_event` row, no
+schema change. Give it a password once, at psql's prompt, and hand the same
+password to the backend:
+
+```bash
+docker exec -it police_chatbot-db-1 psql -U traffic -d traffic -c '\password traffic_app'
+read -rs APP_DB_PASSWORD && export APP_DB_PASSWORD   # then: docker compose --profile app up -d backend
+```
+
+Outside compose, set `SPRING_DATASOURCE_PASSWORD` (the username defaults to
+`traffic_app`). There is no default: without it the backend starts, but
+every request that touches the database fails with `password authentication
+failed for user "traffic_app"`. `traffic` stays the login for migrations and
+`embed_load.py` — keep it off the backend's host. `down -v` drops the role
+with the data: re-apply 007 and set the password again.
+
+Review desk accounts (005): one per person, role `qa` (developer) or
+`official`. From `psql`, so the password stays out of shell history:
+
+```sql
+\prompt 'password: ' pw
+INSERT INTO reviewer (username, display_name, role, password_hash)
+VALUES ('bat', 'Бат-Эрдэнэ Д.', 'official', crypt(:'pw', gen_salt('bf', 10)));
+```
 
 TEI on CPU needs about 3.5 GB of RAM while it loads bge-m3 and 2–2.7 GB
 afterwards. Under Docker Desktop's default 8 GB VM, with other containers
@@ -153,6 +185,9 @@ init.sql                  pgvector + pg_trgm schema, penalties, config, audit lo
 002_deadlines.sql         migration: deadline, procedure, review_queue (apply after init.sql)
 003_review.sql            migration: two-stage review columns, review_queue v2, review_progress
 004_sanctions.sql         migration: licence deprivation + detention on penalty rows, review_queue v3
+005_reviewers.sql         migration: review desk accounts (role qa / official)
+006_review_history.sql    migration: append-only review_event + review_history view
+007_app_role.sql          migration: traffic_app, the backend's login (reads + review decisions)
 docker-compose.yml        db, redis, tei, reranker (profile), llm (profile), backend (profile)
 
 fetch_legalinfo.py        legalinfo.mn -> corpus.jsonl  (LAWS table lives here)
@@ -187,7 +222,8 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     retrieval/EmbeddingClient TEI /embed client
     tools/LawTools            searchLaw, getArticle, calculatePenalty, escalateToHuman
     tools/ProcedureTools      getDeadlines, getProcedure
-    review/ReviewController   /api/review/{queue,progress,decide,undo}
+    review/ReviewController   /api/review/{me,queue,progress,decide,undo}
+    review/ReviewSecurityConfig  login + roles for the desk; /api/chat stays public
   src/main/resources/application.yml       app.review.gate / app.branding.official switches
   src/main/resources/static/review.html    the review desk
 ```
@@ -208,7 +244,14 @@ cd backend
 mvn test                                                   # unit tests
 IT_DB_URL=jdbc:postgresql://127.0.0.1:5432/traffic mvn test   # + tools, review view, full chat flow
 IT_DB_URL=... IT_TEI_URL=http://127.0.0.1:8081 mvn test -Dtest=RetrievalBenchmarkTest
+node src/test/js/review_desk_sim.js src/main/resources/static/review.html   # review desk page
 ```
+
+`ToolsDbTest` and `ChatFlowDbTest` run as the backend's role, `traffic_app`:
+the login switches with `SET SESSION AUTHORIZATION`, so it has to be a
+superuser, as the compose `traffic` is. A read the backend needs and 007 does
+not grant fails there, not in production. `AppRoleDbTest` checks the desk
+within the role's grants and everything it must be refused.
 
 `ChatFlowDbTest` drives the whole path — Spring AI's OpenAI client, real tool
 calls against the database, the ledger, validation, both endpoints — with a
@@ -322,9 +365,50 @@ would land on the wrong key. In the legal stage the queue shows only rows that
 passed developer QA. It orders by how often the article is cited in `qa_log`,
 which is empty until the chat flow runs, so **today it is article-number
 order**; the frequency ordering only starts paying off once real questions
-are logged. `review_progress` shows how much of the product is open. The
-endpoints have no authentication: keep them on the office network or behind a
-proxy login.
+are logged. `review_progress` shows how much of the product is open.
+
+The desk needs an account (`reviewer`, 005) and the browser asks for it
+(HTTP Basic — serve the desk over HTTPS only). The account decides the stage:
+a `qa` account sees rows not yet QA'd and can QA-pass or reject them; an
+`official` account sees QA'd rows and can approve or reject them, but not a
+row the same account QA'd. A decision applies only to a row still in the
+state it expects, so a second click, tab or reviewer gets 409 instead of
+overwriting the first decision. Undo (`0`) reverts the one decision just made,
+by the same account, and only while the next stage has not acted on the row.
+The reviewer's name on a decision is the account's username, never a value
+the page sends. `/api/chat` needs no login.
+
+Every change to a row's review state is appended to `review_event` (006) by
+a trigger, so it is recorded whichever way it happens: from the desk (under
+the account), from `embed_load.py` (a reload shows each decision as `removed`
+from the old row and `carried_over` to the new one — a `removed` without its
+`carried_over` is a sign-off the re-parse dropped because the claim changed),
+or by hand in SQL (source `db`, under the database login). A changed amount on
+a row that already has a decision is recorded as `claim_edited`. Row ids
+change on every reload, so read the history by provision:
+
+```sql
+SELECT at, event, source, actor_name, value, reason FROM review_history
+WHERE law_id = 'zorchil' AND article = '14.7' AND part = '5.3' ORDER BY at, id;
+```
+
+The desk shows the history without SQL. Under the claim on screen is the
+history of its provision (same kind, law, article and part, newest first),
+including what was decided on the row a reload replaced. It is marked in red
+when a decision was lost on reload, when a value was changed after a decision,
+or when anything was done directly in the database, and a decision taken
+against an article text that has since changed says so. The **Түүх** button
+in the header swaps the desk for a list of everyone's recent events (type
+filter, "only mine", 50 at a time); the decision buttons and number keys are
+off while it is open. Both roles see all of it
+(`GET /api/review/history`, `GET /api/review/history/provision?kind=&rowId=`).
+
+The table refuses UPDATE, DELETE and TRUNCATE. The backend's login,
+`traffic_app` (007), has no write on `review_event` at all and cannot touch
+its trigger; the trigger writes the history as the owner. Only a login that
+can delete rows (the loader's) is recorded as a reload. The owner `traffic`,
+a superuser in the compose image, can still do anything, which is why it is
+not the backend's login.
 
 Do the developer QA pass yourself before the official sits down. Handing them
 raw parser output spends their scarcest resource on work you can do. The 20
@@ -361,7 +445,10 @@ and no control over fusion. For Mongolian the lexical arm isn't optional.
 
 **Fusion is RRF, not weighted score blending.** Cosine and trigram similarity
 aren't on comparable scales and the right weight shifts per query. Rank fusion
-avoids the calibration problem.
+avoids the calibration problem. The lexical arm's RRF weight is
+`app.retrieval.lexical-weight`, and it is 0 today: on both synthetic sets
+dense alone ranks best (see "Changes — 2026-12-22", item 6). Exact article
+numbers never needed it — they go to `getArticle`.
 
 **Chunks are articles, not token windows.** Хууль are split on `N дугаар зүйл`;
 Замын хөдөлгөөний дүрэм is a Government resolution numbered `12.1.` with no
@@ -567,15 +654,135 @@ answer a citizen could have been given.
    400 нэгж, licence 12 months, or detention 7–30 days). `004_sanctions.sql`
    adds the columns and shows them on the review desk.
 
+6. **The lexical arm never returned anything.** It matched the whole question
+   with `text %> :q`, which needs most of the question to appear as one
+   stretch of an article; 0 hits for 71 of 71 benchmark questions, so search
+   was dense-only while the docs said hybrid. It now matches each content word
+   (rarity-weighted). Measured through the production code on the loaded DB:
+
+   | `questions_answerable` (55) | R@1 | R@5 | R@8 | R@10 | MRR |
+   |---|---|---|---|---|---|
+   | pg_trgm lexical (fixed) | 0.273 | 0.509 | 0.545 | 0.582 | 0.371 |
+   | **bge-m3 dense** | **0.473** | **0.727** | **0.782** | **0.800** | **0.605** |
+   | RRF, lexical ×1.0 | 0.436 | 0.655 | 0.745 | 0.782 | 0.536 |
+   | RRF, lexical ×0.3 | 0.382 | 0.745 | 0.764 | 0.764 | 0.529 |
+
+   On `questions_procedural` (16) dense is again best (R@8 0.750, MRR 0.634;
+   every fused variant 0.625–0.688 at R@8). As Phase 0 found with BM25, fusion
+   costs recall on these sets, and the arm takes seconds per query, so
+   `app.retrieval.lexical-weight` defaults to 0 (dense only, lexical not run).
+   Re-tune it on real questions, which will carry typos and Latin-script
+   Mongolian that synthetic ones do not.
+7. **The splitter took a wrapped reference list for an article heading.**
+   `11.2 дугаар зүйл, 15.2 …` at a line start became article 11.2. Not in the
+   current corpus — the 2026-12-22 re-fetch triggered it — but the next
+   re-ingest would have split Зөрчил шалган шийдвэрлэх 1.8 into a phantom
+   article. Re-splitting the 2026-09-03 HTML still reproduces `corpus.jsonl`
+   exactly.
+
 Also: the backend is a Maven project with the missing application class,
 `EmbeddingClient`, `ChatController` and a Dockerfile; Qwen3 thinking is
 disabled; the compose TEI service gets the batch limits it needs to start in
 an 8 GB Docker VM.
 
+**Run on this machine, 2026-12-22** (12-core CPU, no usable GPU, Docker VM
+8 GB shared with other projects). Loaded: 2,098 chunks with embeddings, 2,474
+penalty rows (9 with licence deprivation, 9 with detention), 156 deadlines,
+0 procedures (002 seeds none until reviewed). 33 tests pass, including
+`ToolsDbTest` and `ChatFlowDbTest` against the loaded DB. The jar starts in
+~6 s; the review desk loads; `/api/chat` answers 503 with the Mongolian
+"service unavailable" message when the model server is down, 400 on empty
+input. `backend/Dockerfile` builds (546 MB) and the image boots in ~4 s
+against the same DB. Review progress: 2,474 penalties and 156 deadlines need
+QA, 0 signed off — with `app.review.gate=true` nothing is served yet.
+
+Search hits for the four probe questions (dense, top 8) show the retrieval
+risk on colloquial questions: "Согтуугаар баригдлаа" does **not** retrieve
+Зөрчлийн тухай 14.7 (drunk driving) at all, and the camera-fine appeal question
+pulls Иргэний хэрэг шүүхэд хянан шийдвэрлэх 170–176 in beside Зөрчил шалган
+шийдвэрлэх. The model has to reach 14.7 through `calculatePenalty` or
+`getArticle` on its own.
+
+Generation: Qwen3-8B (Q4_K_M, ~5 GB) does not fit next to the other
+projects' containers, and the GTX 1650 (4 GB, half in use) cannot hold it.
+Qwen3-1.7B (Q8_0) on CPU was probed as a pipeline check, not a quality
+estimate: prompts are 6–9k tokens, read at 35–75 tok/s on CPU (2–8 min per
+question before the first output token). On 3 of 3 probes it emitted further
+tool calls as text (once naming a tool that does not exist) instead of an
+answer, and the validator refused all three — the safe failure. Mongolian
+answer quality of the 8B is still unmeasured; run
+`GenerationProbeTest#probe` on a GPU before anything else.
+
+**Law freshness, 2026-12-22.** All ten laws re-fetched and diffed against
+`corpus.jsonl` (2026-09-03). Unchanged: Зөрчлийн тухай хууль 3.4 (1 нэгж =
+1,000₮ still), all of chapter 14 including 14.7, the appeal and payment
+articles of Зөрчил шалган шийдвэрлэх, and Жолоочийн даатгал. Changed: 24
+clauses of Замын хөдөлгөөний дүрэм under Засгийн газрын 2026 оны 405 дугаар
+тогтоол (moped and scooter definitions; parents must not let under-18s ride
+them, 27.2), Замын хөдөлгөөний аюулгүй байдлын тухай 9.6 and 15.4,
+Автотээврийн 15.6, and non-traffic parts of Зөрчлийн тухай (6.3, 6.20, 10.27,
+new 10.31). The corpus is not refreshed yet. Do it before the QA pass starts:
+no review decision exists yet, so re-ingesting now loses nothing, while after
+sign-off every changed row has to be reviewed again.
+
+8. **The review desk could open the product without anyone accountable.**
+   Anyone who could reach it typed any name and approved; undoing an approval
+   also erased the developer's QA; the QA queue kept showing rows already
+   QA'd; a failed request (server down, stale row) advanced to the next row as
+   if saved; Cancel on the reject prompt still rejected; undo after a skip
+   showed the wrong row; scraped article text went into `innerHTML`
+   unescaped. Now: accounts and roles (005, `ReviewSecurityConfig`), CSRF on
+   every POST, state-checked decisions (409), per-action undo, errors shown on
+   the row they belong to, and everything from the server escaped. Tested by
+   `ReviewSecurityTest`, `ReviewDbTest` and `src/test/js/review_desk_sim.js`
+   (Node, built-ins only), and end to end with curl against the jar.
+
+9. **No record of who decided what.** A decision overwrote the last one and
+   undo erased it. `006_review_history.sql` adds the append-only
+   `review_event`, written by a trigger on `penalty` and `deadline`, and the
+   `review_history` view; see "The review desk" above. `ReviewDbTest` checks
+   desk, hand-edit and reload events and that the history cannot be
+   rewritten; each of its tests rolls back, so it leaves nothing in a real
+   history. Checked end to end: desk decisions through the jar, then a real
+   `embed_load.py` reload (2 decisions carried over, 4 events).
+10. **The history could only be read in SQL.** The desk now shows the
+    provision's history under the claim and a recent-events list behind the
+    header button (see "The review desk"). A removal the loader did not carry
+    over is flagged as a lost decision, which the raw table leaves the reader
+    to work out. Checked: `ReviewDbTest` (3 more tests), the desk simulation
+    (a late history answer for a row already left does not land on the next
+    one; no decisions from the list), and through the jar after a real
+    reload, where a QA'd row whose amount had been edited by hand came back
+    as `lost` and in the QA queue. Also fixed: `font: … inherit` is invalid
+    shorthand, so the page's title, buttons and citation were in the
+    browser's default font.
+11. **The backend logged in as the owner.** In the compose image that is a
+    superuser: whoever got the backend's credentials could change any fine
+    or drop the history's guard. `007_app_role.sql` adds `traffic_app` —
+    SELECT on what the backend reads, UPDATE on the review columns only —
+    and the backend and compose use it. `log_review_event()` now runs as its
+    owner, so the role needs no write on `review_event`, and it believes
+    `review.source = 'embed_load'` only from a login that can delete rows:
+    any role can set that setting, and without the check `traffic_app` could
+    record its own sign-off as a reload's `carried_over`. Checked:
+    `AppRoleDbTest` (17 refused statements, the desk round trip, the loader
+    disguise); `ToolsDbTest` and `ChatFlowDbTest` as the role, which fail when
+    a grant is revoked; and the jar, whose every database session was
+    `traffic_app`. Still open: a backend can decide as any active reviewer,
+    since checking a reviewer's password is its job.
+12. **db and redis listened on every interface.** `"5432:5432"` and
+    `"6379:6379"` publish on 0.0.0.0, and Docker's published ports bypass
+    host firewalls such as ufw, so anyone on the network could reach the
+    owner login with its default password, and redis with none. Both are now
+    bound to 127.0.0.1: the backend uses the compose network, and
+    migrations, the loader and the tests run on the host. Containers started
+    from the old file keep the old binding until recreated
+    (`docker compose up -d db redis`; the volumes and data stay).
+
 Not fixed yet: `searchLaw` still cuts each chunk at 1,200 characters and cites
-a sub-chunk by its first part; the review desk's undo clears QA too, its QA
-queue does not skip rows already QA'd, and it ignores failed requests; ports
-5432/6379 are published with default passwords; `ScriptGuard`, PII redaction
+a sub-chunk by its first part; the owner login still defaults to the
+password `traffic` (set `DB_PASSWORD`); tei, reranker and llm (8081, 8082,
+8000) are still published on every interface; `ScriptGuard`, PII redaction
 and `qa_log` are unwritten.
 
 ## Version notes

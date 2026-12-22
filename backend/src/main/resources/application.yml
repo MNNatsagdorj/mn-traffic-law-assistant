@@ -24,6 +24,11 @@ app:
     # backend profile sets APP_EMBEDDING_BASE_URL=http://tei:80.
     base-url: ${APP_EMBEDDING_BASE_URL:http://localhost:8081}
     dim: 1024
+  retrieval:
+    # RRF weight of the pg_trgm lexical arm next to dense (1.0); 0 = dense
+    # only. 0 because every weight tried ranked worse than dense alone on the
+    # synthetic sets (README, 2026-12-22). Re-tune on real questions.
+    lexical-weight: 0.0
   llm:
     # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
     # roughly doubles latency; ChatService strips a <think> block either way.
@@ -32,8 +37,11 @@ app:
 spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/traffic}
-    username: ${SPRING_DATASOURCE_USERNAME:traffic}
-    password: ${SPRING_DATASOURCE_PASSWORD:traffic}
+    # traffic_app (007_app_role.sql): reads, and the review desk's decisions.
+    # Not the owner, who can change any fine and drop the history's guard.
+    # No default password: set the one given with \password traffic_app.
+    username: ${SPRING_DATASOURCE_USERNAME:traffic_app}
+    password: ${SPRING_DATASOURCE_PASSWORD}
   ai:
     # Only the chat model is used. The OpenAI starter would otherwise also
     # create embedding, image, audio and moderation clients.

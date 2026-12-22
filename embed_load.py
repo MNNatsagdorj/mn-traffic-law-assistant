@@ -104,6 +104,9 @@ def restore(cur, table, row_id, saved, cols):
     return 1
 
 
+# The owner, not the backend's traffic_app (007_app_role.sql): a load deletes
+# and re-inserts rows, which that role cannot, and only a login that can is
+# recorded in review_event as the loader.
 DSN = os.getenv("PG_DSN", "postgresql://traffic:traffic@localhost:5432/traffic")
 TEI = os.getenv("EMBEDDING_BASE_URL", "http://localhost:8081")
 DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
@@ -156,6 +159,10 @@ def main():
 
     with psycopg.connect(DSN) as conn, conn.cursor() as cur:
         require_migration_004(cur)
+        # The whole load is one transaction. With 006_review_history.sql the
+        # review_event trigger reads this and records deleted and carried-over
+        # decisions as source 'load', not as hand edits. Harmless without 006.
+        cur.execute("SELECT set_config('review.source', 'embed_load', true)")
         laws = {}
         for r in rows:
             laws.setdefault(r["law"], (r.get("law_name", r["law"]),
@@ -251,7 +258,8 @@ def main():
           f"{n_kept} review decisions carried over"
           + (f", removed {n_stale} stale chunks" if n_stale else ""))
     print("\nNEXT: the review desk (review.html / ReviewController). Do the developer "
-          "QA pass yourself — stage 'qa' — before the official sits down; with "
+          "QA pass yourself — signed in with a 'qa' account (005_reviewers.sql) — "
+          "before the official sits down; with "
           "app.review.gate=true nothing is served until they sign a row off. "
           "Deadlines first: a wrong fine costs money the person can dispute, a "
           "wrong appeal window costs the right to dispute at all.\n"

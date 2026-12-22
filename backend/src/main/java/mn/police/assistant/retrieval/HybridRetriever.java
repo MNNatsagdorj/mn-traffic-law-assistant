@@ -1,5 +1,7 @@
 package mn.police.assistant.retrieval;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -21,28 +23,45 @@ import java.util.Map;
  * <p>RRF is used instead of weighted score blending because cosine similarity
  * and trigram similarity are not on comparable scales, and the right weight
  * changes per query. Rank fusion sidesteps the calibration problem entirely.
+ *
+ * <p>As configured by default (app.retrieval.lexical-weight=0) search is
+ * dense-only: see {@link #lexicalWeight}. Exact article lookups never go
+ * through here; they use {@link #getArticle}.
  */
 @Component
 public class HybridRetriever {
 
     private static final int ARM_LIMIT = 50;   // candidates per arm
     private static final int RRF_K = 60;       // standard RRF damping constant
-    /** Lexical arm's RRF weight relative to dense (1.0). Set from
-     *  RetrievalBenchmarkTest; re-measure on real questions. */
-    static final double LEXICAL_WEIGHT = 0.3;
 
     private final JdbcClient jdbc;
     private final EmbeddingClient embeddings;
+    /**
+     * The lexical arm's RRF weight relative to dense (1.0); 0 skips the arm.
+     * Defaults to 0: on both synthetic question sets every weight tried
+     * (1.0, 0.5, 0.3, 0.2) ranked worse than dense alone, and the arm costs
+     * seconds per query. Re-run RetrievalBenchmarkTest on real questions —
+     * typos and Latin-script Mongolian are where it may earn its place.
+     */
+    private final double lexicalWeight;
 
-    public HybridRetriever(JdbcClient jdbc, EmbeddingClient embeddings) {
+    @Autowired
+    public HybridRetriever(JdbcClient jdbc, EmbeddingClient embeddings,
+                           @Value("${app.retrieval.lexical-weight:0.0}") double lexicalWeight) {
         this.jdbc = jdbc;
         this.embeddings = embeddings;
+        this.lexicalWeight = lexicalWeight;
+    }
+
+    public HybridRetriever(JdbcClient jdbc, EmbeddingClient embeddings) {
+        this(jdbc, embeddings, 0.0);
     }
 
     public List<Chunk> search(String query, List<String> lawFilter, int topK) {
         List<Chunk> dense = denseArm(query, lawFilter);
+        if (lexicalWeight <= 0) return dense.stream().limit(topK).toList();
         List<Chunk> lexical = lexicalArm(query, lawFilter);
-        return fuse(List.of(dense, lexical), new double[]{1.0, LEXICAL_WEIGHT}, topK);
+        return fuse(List.of(dense, lexical), new double[]{1.0, lexicalWeight}, topK);
     }
 
     /** Exact lookup by article number. No embeddings — a citation must resolve
