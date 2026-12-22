@@ -137,6 +137,37 @@ INSERT INTO reviewer (username, display_name, role, password_hash)
 VALUES ('bat', 'Бат-Эрдэнэ Д.', 'official', crypt(:'pw', gen_salt('bf', 10)));
 ```
 
+### Admin site
+
+One backend serves two separate sites: the citizen site (`/api/chat`, no
+login; not built yet) and the admin site in `web-admin/` (`/api/auth`,
+`/api/review`, staff accounts). Every other path is refused, including the
+old `review.html`, which the admin site replaces.
+
+Locally, with db and redis up and the jar built (`cd backend && mvn -DskipTests clean package`):
+
+```bash
+# terminal 1: the backend on 8088, plain-http cookie, API docs on
+read -rs SPRING_DATASOURCE_PASSWORD && export SPRING_DATASOURCE_PASSWORD   # traffic_app's
+SPRING_PROFILES_ACTIVE=local java -jar backend/target/traffic-assistant-0.1.0.jar
+
+# terminal 2: the admin site on http://127.0.0.1:5174, /api proxied to 8088
+cd web-admin && npm install && npm run dev
+```
+
+Sign-in makes a session kept in redis (`traffic:session:*`, 30 minutes idle),
+so any number of backend instances can serve it and a restart signs nobody
+out. The cookie is HttpOnly and SameSite=Strict, and Secure unless
+`SESSION_COOKIE_SECURE=false` (the `local` profile): **in production the
+admin site and its `/api` must be served from one HTTPS origin by a reverse
+proxy**, which is also why the backend's port is bound to 127.0.0.1. Sign-in
+changes the session id; every POST carries the CSRF token from
+`/api/auth/me`. The admin site is meant for the internal network or VPN only:
+the proxy should not expose it publicly.
+
+`npm run build` writes static files to `web-admin/dist/` for the proxy to
+serve; a deep link such as `/review/history` must fall back to `index.html`.
+
 TEI on CPU needs about 3.5 GB of RAM while it loads bge-m3 and 2–2.7 GB
 afterwards. Under Docker Desktop's default 8 GB VM, with other containers
 running, its default `--max-batch-tokens` is killed during warm-up (exit 137);
@@ -222,10 +253,16 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     retrieval/EmbeddingClient TEI /embed client
     tools/LawTools            searchLaw, getArticle, calculatePenalty, escalateToHuman
     tools/ProcedureTools      getDeadlines, getProcedure
-    review/ReviewController   /api/review/{me,queue,progress,decide,undo}
-    review/ReviewSecurityConfig  login + roles for the desk; /api/chat stays public
+    review/ReviewController   /api/review/{queue,progress,decide,undo,history}
+    auth/SecurityConfig       who may call what; anything not listed is refused
+    auth/AuthController       /api/auth/{me,login,logout}: staff session sign-in
+    web/OpenApiConfig         makes api/openapi.json say what the JSON holds
   src/main/resources/application.yml       app.review.gate / app.branding.official switches
-  src/main/resources/static/review.html    the review desk
+  src/main/resources/application-local.yml port 8088, plain-http cookie, API docs on
+
+api/openapi.json          the API as the sites see it; written by OpenApiSpecTest
+web-admin/                admin site (React + TypeScript + Vite + Tailwind):
+                          sign-in, the review desk, the decision history
 ```
 
 There is no `.env.example` and no hosted-model fallback: decision 1 forbids
@@ -244,8 +281,14 @@ cd backend
 mvn test                                                   # unit tests
 IT_DB_URL=jdbc:postgresql://127.0.0.1:5432/traffic mvn test   # + tools, review view, full chat flow
 IT_DB_URL=... IT_TEI_URL=http://127.0.0.1:8081 mvn test -Dtest=RetrievalBenchmarkTest
-node src/test/js/review_desk_sim.js src/main/resources/static/review.html   # review desk page
+mvn test -Dtest=OpenApiSpecTest   # rewrites ../api/openapi.json after an API change
+cd ../web-admin && npm test       # the admin site against a fake backend
 ```
+
+`OpenApiSpecTest` writes `api/openapi.json` on every `mvn test`; commit it
+with the change that altered it. The sites build their types from it
+(`npm run gen:api`), so a renamed field breaks their type check, not a
+reviewer's afternoon.
 
 `ToolsDbTest` and `ChatFlowDbTest` run as the backend's role, `traffic_app`:
 the login switches with `SET SESSION AUTHORIZATION`, so it has to be a
@@ -358,8 +401,8 @@ Rejected rows (`rejected_at`) leave the queue permanently and are never served.
 rows on (part, subject, amount) or (part, kind, duration), so a re-parse does
 not throw the official's work away.
 
-**The review desk** is `review.html`, backed by `ReviewController` at
-`/api/review/*`. Number keys drive it — `1` accept, `2` reject, `3` skip,
+**The review desk** is the admin site's main screen (`web-admin/`, see
+"Admin site" in Part 2), backed by `ReviewController` at `/api/review/*`. Number keys drive it — `1` accept, `2` reject, `3` skip,
 `0` undo — because the reviewer's keyboard is Cyrillic and letter shortcuts
 would land on the wrong key. In the legal stage the queue shows only rows that
 passed developer QA. It orders by how often the article is cited in `qa_log`,
@@ -367,8 +410,9 @@ which is empty until the chat flow runs, so **today it is article-number
 order**; the frequency ordering only starts paying off once real questions
 are logged. `review_progress` shows how much of the product is open.
 
-The desk needs an account (`reviewer`, 005) and the browser asks for it
-(HTTP Basic — serve the desk over HTTPS only). The account decides the stage:
+The desk needs an account (`reviewer`, 005), signed in on the admin site's
+own sign-in screen (`/api/auth/login`; a session, not HTTP Basic, so there
+is a sign-out and no browser dialog). The account decides the stage:
 a `qa` account sees rows not yet QA'd and can QA-pass or reject them; an
 `official` account sees QA'd rows and can approve or reject them, but not a
 row the same account QA'd. A decision applies only to a row still in the
@@ -397,10 +441,10 @@ history of its provision (same kind, law, article and part, newest first),
 including what was decided on the row a reload replaced. It is marked in red
 when a decision was lost on reload, when a value was changed after a decision,
 or when anything was done directly in the database, and a decision taken
-against an article text that has since changed says so. The **Түүх** button
-in the header swaps the desk for a list of everyone's recent events (type
-filter, "only mine", 50 at a time); the decision buttons and number keys are
-off while it is open. Both roles see all of it
+against an article text that has since changed says so. The **Түүх** tab
+swaps the desk for a list of everyone's recent events (type filter, "only
+mine", 50 at a time); the decision buttons and number keys are off while it
+is open, and the desk keeps its place, skips and undo meanwhile. Both roles see all of it
 (`GET /api/review/history`, `GET /api/review/history/provision?kind=&rowId=`).
 
 The table refuses UPDATE, DELETE and TRUNCATE. The backend's login,
@@ -779,11 +823,33 @@ sign-off every changed row has to be reviewed again.
     from the old file keep the old binding until recreated
     (`docker compose up -d db redis`; the volumes and data stay).
 
+13. **The desk was a page inside the backend, signed in with HTTP Basic.**
+    No sign-out, a browser dialog, and no room for a second site. Now one
+    backend serves two separate sites. Staff sign in on the admin site
+    (`web-admin/`: React, TypeScript, Vite, Tailwind, in the design sample's
+    colours, light and dark) into a redis-backed session: the session id
+    changes at sign-in, the CSRF token comes from `/api/auth/me`, a 401 has
+    no `WWW-Authenticate` challenge, and any path not listed in
+    `SecurityConfig` is refused. The desk moved over unchanged in behaviour,
+    with the reject `prompt()` replaced by a dialog, highlighting done
+    without `innerHTML`, and the waiting and signed-off counts in the
+    header. The API is described in `api/openapi.json` (springdoc, off
+    outside the `local` profile), with every response field required and
+    nullable exactly when its Java type can be null, and the site's types
+    are generated from it. Checked: `SecurityTest` (11 tests: sign-in the
+    way the site does it, the pre-sign-in token refused afterwards, sign-out,
+    Basic not accepted, unknown paths shut, the role checks), and the site's
+    Vitest suite, which ports every scenario of the old Node simulation and
+    adds sign-in, sign-out and session expiry; breaking the double-click
+    guard or the late-history guard fails it. tei, reranker, llm and the
+    backend are now published on 127.0.0.1 only, as db and redis are.
+
 Not fixed yet: `searchLaw` still cuts each chunk at 1,200 characters and cites
 a sub-chunk by its first part; the owner login still defaults to the
-password `traffic` (set `DB_PASSWORD`); tei, reranker and llm (8081, 8082,
-8000) are still published on every interface; `ScriptGuard`, PII redaction
-and `qa_log` are unwritten.
+password `traffic` (set `DB_PASSWORD`); containers started from an older
+compose file keep their old port bindings until recreated; staff sign-in has
+no rate limit or second factor yet; `ScriptGuard`, PII redaction and `qa_log`
+are unwritten.
 
 ## Version notes
 
