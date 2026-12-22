@@ -1,0 +1,952 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "OpenAPI definition",
+    "version" : "v0"
+  },
+  "paths" : {
+    "/api/auth/login" : {
+      "post" : {
+        "operationId" : "login",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Login"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "204" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Signed in; read /me again for the new token"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Wrong name or password"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Missing or stale CSRF token"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/api/auth/logout" : {
+      "post" : {
+        "operationId" : "logout",
+        "responses" : {
+          "204" : {
+            "description" : "Signed out; read /me again for the new token"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/api/auth/me" : {
+      "get" : {
+        "operationId" : "me",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Me"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/api/chat" : {
+      "post" : {
+        "operationId" : "ask",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Question"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AnswerContract"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "chat-controller" ]
+      }
+    },
+    "/api/chat/stream" : {
+      "post" : {
+        "operationId" : "stream",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Question"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "text/event-stream" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/ServerSentEventObject"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "chat-controller" ]
+      }
+    },
+    "/api/review/decide" : {
+      "post" : {
+        "operationId" : "decide",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Decision"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Unknown kind or action"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such row"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Already decided, or not at this stage"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/api/review/history" : {
+      "get" : {
+        "operationId" : "history",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "kind",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "mine",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          }
+        }, {
+          "in" : "query",
+          "name" : "before",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/HistoryEvent"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Unknown kind or action"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/api/review/history/provision" : {
+      "get" : {
+        "operationId" : "provisionHistory",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "kind",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "rowId",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/HistoryEvent"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Unknown kind or action"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/api/review/progress" : {
+      "get" : {
+        "operationId" : "progress",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/Progress"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Unknown kind or action"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/api/review/queue" : {
+      "get" : {
+        "operationId" : "queue",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "kind",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 60
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/QueueRow"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Unknown kind or action"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    },
+    "/api/review/undo" : {
+      "post" : {
+        "operationId" : "undo",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Decision"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Unknown kind or action"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such row"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not this account's decision, or the next stage acted"
+          }
+        },
+        "tags" : [ "review-controller" ]
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "AnswerContract" : {
+        "type" : "object",
+        "properties" : {
+          "citations" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Citation"
+            }
+          },
+          "confidence" : {
+            "type" : [ "string", "null" ],
+            "enum" : [ "HIGH", "MEDIUM", "LOW", "INSUFFICIENT" ]
+          },
+          "deadlines" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Deadline"
+            }
+          },
+          "disclaimer" : {
+            "type" : [ "string", "null" ]
+          },
+          "escalation" : {
+            "type" : [ "string", "null" ]
+          },
+          "grounded" : {
+            "type" : "boolean"
+          },
+          "immediateSteps" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "options" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Option"
+            }
+          },
+          "penalty" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/PenaltyRange"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "situationSummary" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "citations", "confidence", "deadlines", "disclaimer", "escalation", "immediateSteps", "options", "penalty", "situationSummary" ]
+      },
+      "ApiError" : {
+        "type" : "object",
+        "properties" : {
+          "message" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "message" ]
+      },
+      "Citation" : {
+        "type" : "object",
+        "properties" : {
+          "article" : {
+            "type" : [ "string", "null" ]
+          },
+          "chunkId" : {
+            "type" : [ "string", "null" ]
+          },
+          "lawId" : {
+            "type" : [ "string", "null" ]
+          },
+          "quote" : {
+            "type" : [ "string", "null" ]
+          },
+          "whyRelevant" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "article", "chunkId", "lawId", "quote", "whyRelevant" ]
+      },
+      "Deadline" : {
+        "type" : "object",
+        "properties" : {
+          "chunkId" : {
+            "type" : [ "string", "null" ]
+          },
+          "consequenceMn" : {
+            "type" : [ "string", "null" ]
+          },
+          "dayBasis" : {
+            "type" : [ "string", "null" ]
+          },
+          "id" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          },
+          "kind" : {
+            "type" : [ "string", "null" ]
+          },
+          "triggerEventMn" : {
+            "type" : [ "string", "null" ]
+          },
+          "unit" : {
+            "type" : [ "string", "null" ]
+          },
+          "value" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "chunkId", "consequenceMn", "dayBasis", "id", "kind", "triggerEventMn", "unit", "value" ]
+      },
+      "Decision" : {
+        "type" : "object",
+        "properties" : {
+          "action" : {
+            "type" : [ "string", "null" ]
+          },
+          "kind" : {
+            "type" : [ "string", "null" ]
+          },
+          "reason" : {
+            "type" : [ "string", "null" ]
+          },
+          "rowId" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "rowId" ]
+      },
+      "HistoryEvent" : {
+        "type" : "object",
+        "properties" : {
+          "actor" : {
+            "type" : [ "string", "null" ]
+          },
+          "actorName" : {
+            "type" : [ "string", "null" ]
+          },
+          "article" : {
+            "type" : [ "string", "null" ]
+          },
+          "at" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "event" : {
+            "type" : [ "string", "null" ]
+          },
+          "headingPath" : {
+            "type" : [ "string", "null" ]
+          },
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "kind" : {
+            "type" : [ "string", "null" ]
+          },
+          "lawId" : {
+            "type" : [ "string", "null" ]
+          },
+          "lawName" : {
+            "type" : [ "string", "null" ]
+          },
+          "lost" : {
+            "type" : "boolean"
+          },
+          "part" : {
+            "type" : [ "string", "null" ]
+          },
+          "reason" : {
+            "type" : [ "string", "null" ]
+          },
+          "rowId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "source" : {
+            "type" : [ "string", "null" ]
+          },
+          "textChanged" : {
+            "type" : "boolean"
+          },
+          "value" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "actor", "actorName", "article", "at", "event", "headingPath", "id", "kind", "lawId", "lawName", "lost", "part", "reason", "rowId", "source", "textChanged", "value" ]
+      },
+      "Login" : {
+        "type" : "object",
+        "properties" : {
+          "password" : {
+            "type" : [ "string", "null" ]
+          },
+          "username" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "Me" : {
+        "type" : "object",
+        "properties" : {
+          "authenticated" : {
+            "type" : "boolean"
+          },
+          "csrfHeader" : {
+            "type" : [ "string", "null" ]
+          },
+          "csrfToken" : {
+            "type" : [ "string", "null" ]
+          },
+          "displayName" : {
+            "type" : [ "string", "null" ]
+          },
+          "role" : {
+            "type" : [ "string", "null" ]
+          },
+          "stage" : {
+            "type" : [ "string", "null" ]
+          },
+          "username" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "authenticated", "csrfHeader", "csrfToken", "displayName", "role", "stage", "username" ]
+      },
+      "Option" : {
+        "type" : "object",
+        "properties" : {
+          "citationChunkIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "costMn" : {
+            "type" : [ "string", "null" ]
+          },
+          "deadlineId" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          },
+          "descriptionMn" : {
+            "type" : [ "string", "null" ]
+          },
+          "labelMn" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "citationChunkIds", "costMn", "deadlineId", "descriptionMn", "labelMn" ]
+      },
+      "PenaltyRange" : {
+        "type" : "object",
+        "properties" : {
+          "detentionDaysMax" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "detentionDaysMin" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "licenceDeprived" : {
+            "type" : "boolean"
+          },
+          "licenceMonthsMax" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "licenceMonthsMin" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "mntMax" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          },
+          "mntMin" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          },
+          "subject" : {
+            "type" : [ "string", "null" ]
+          },
+          "unitsMax" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "unitsMin" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "verified" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "detentionDaysMax", "detentionDaysMin", "licenceDeprived", "licenceMonthsMax", "licenceMonthsMin", "mntMax", "mntMin", "subject", "unitsMax", "unitsMin", "verified" ]
+      },
+      "Progress" : {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "type" : [ "string", "null" ]
+          },
+          "needsQa" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "readyForOfficial" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "rejected" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "signedOff" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "kind", "needsQa", "readyForOfficial", "rejected", "signedOff" ]
+      },
+      "Question" : {
+        "type" : "object",
+        "properties" : {
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "QueueRow" : {
+        "type" : "object",
+        "properties" : {
+          "article" : {
+            "type" : [ "string", "null" ]
+          },
+          "articleText" : {
+            "type" : [ "string", "null" ]
+          },
+          "askedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "detail" : {
+            "type" : [ "string", "null" ]
+          },
+          "headingPath" : {
+            "type" : [ "string", "null" ]
+          },
+          "kind" : {
+            "type" : [ "string", "null" ]
+          },
+          "lawId" : {
+            "type" : [ "string", "null" ]
+          },
+          "lawName" : {
+            "type" : [ "string", "null" ]
+          },
+          "part" : {
+            "type" : [ "string", "null" ]
+          },
+          "qaDone" : {
+            "type" : "boolean"
+          },
+          "rawExcerpt" : {
+            "type" : [ "string", "null" ]
+          },
+          "rowId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "sourceUrl" : {
+            "type" : [ "string", "null" ]
+          },
+          "value" : {
+            "type" : [ "string", "null" ]
+          },
+          "valueUnit" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "article", "articleText", "askedCount", "detail", "headingPath", "kind", "lawId", "lawName", "part", "qaDone", "rawExcerpt", "rowId", "sourceUrl", "value", "valueUnit" ]
+      },
+      "ServerSentEventObject" : { }
+    }
+  }
+}

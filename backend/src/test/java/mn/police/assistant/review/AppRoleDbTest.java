@@ -1,6 +1,9 @@
 package mn.police.assistant.review;
 
+import mn.police.assistant.auth.SecurityConfig;
 import mn.police.assistant.review.ReviewController.Decision;
+import mn.police.assistant.review.ReviewController.HistoryEvent;
+import mn.police.assistant.review.ReviewController.QueueRow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,7 +14,6 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.web.csrf.DefaultCsrfToken;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 
@@ -99,13 +101,10 @@ class AppRoleDbTest {
         assertThat(jdbc.sql("SELECT session_user || ' ' || current_user").query(String.class).single())
                 .isEqualTo("traffic_app traffic_app");
 
-        // sign-in, /me, the queue
-        assertThat(new ReviewSecurityConfig().reviewers(jdbc).loadUserByUsername("T_Dev").getAuthorities())
+        // sign-in, the queue
+        assertThat(new SecurityConfig().reviewers(jdbc).loadUserByUsername("T_Dev").getAuthorities())
                 .extracting(GrantedAuthority::getAuthority).containsExactly("ROLE_QA");
-        assertThat(desk.me(OFF, new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "t")))
-                .containsEntry("displayName", "Name t_off");
-        assertThat(desk.queue(null, 500, DEV)).extracting(r -> ((Number) r.get("row_id")).longValue())
-                .contains(p1, p2);
+        assertThat(desk.queue(null, 500, DEV)).extracting(QueueRow::rowId).contains(p1, p2);
 
         // decisions and undo, recorded by the trigger though the role cannot write review_event
         desk.decide(d("penalty", p1, "qa_pass"), DEV);
@@ -119,7 +118,7 @@ class AppRoleDbTest {
                 "undo_approve Name t_off #" + p1 + " 100 нэгж · individual",
                 "approve Name t_off #" + p1 + " 100 нэгж · individual",
                 "qa_pass Name t_dev #" + p1 + " 100 нэгж · individual");
-        assertThat(desk.history(null, false, null, 2, DEV)).extracting(e -> e.get("event"))
+        assertThat(desk.history(null, false, null, 2, DEV)).extracting(HistoryEvent::event)
                 .containsExactly("undo_reject", "reject");
     }
 

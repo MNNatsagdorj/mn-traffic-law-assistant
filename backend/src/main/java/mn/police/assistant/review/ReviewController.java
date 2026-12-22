@@ -1,21 +1,26 @@
 package mn.police.assistant.review;
 
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import mn.police.assistant.auth.SecurityConfig;
+import mn.police.assistant.web.ApiError;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Backs the review desk at /review.html.
+ * Backs the review desk of the admin site (web-admin/).
  *
  * <p>The police official's time is the binding constraint on this product, so
  * the queue is ordered to spend it well: by how often the article is actually
@@ -23,7 +28,7 @@ import java.util.stream.Collectors;
  * opens most of the product; reviewing all 2000 in article order opens none
  * of it for weeks.
  *
- * <p>Who may do what follows from the signed-in account (ReviewSecurityConfig,
+ * <p>Who may do what follows from the signed-in account (SecurityConfig,
  * 005_reviewers.sql), never from the request body:
  * <ul>
  *   <li>{@code qa} works the QA stage: rows not yet QA'd; qa_pass or reject.</li>
@@ -43,6 +48,11 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequestMapping("/api/review")
+@ApiResponse(responseCode = "400", description = "Unknown kind or action",
+        content = @Content(schema = @Schema(implementation = ApiError.class)))
+@ApiResponse(responseCode = "401", description = "Not signed in")
+@ApiResponse(responseCode = "403", description = "The account's role may not do this, or no CSRF token",
+        content = @Content(schema = @Schema(implementation = ApiError.class)))
 public class ReviewController {
 
     private static final Set<String> KINDS = Set.of("penalty", "deadline");
@@ -64,24 +74,43 @@ public class ReviewController {
 
     public ReviewController(JdbcClient jdbc) { this.jdbc = jdbc; }
 
-    /** The signed-in reviewer, their stage, and the CSRF token POSTs must carry. */
-    @GetMapping("/me")
-    public Map<String, Object> me(Authentication auth, CsrfToken csrf) {
-        String display = jdbc.sql("SELECT display_name FROM reviewer WHERE username = :u")
-                .param("u", auth.getName())
-                .query(String.class)
-                .optional()
-                .orElse(auth.getName());
-        return Map.of(
-                "username", auth.getName(),
-                "displayName", display,
-                "stage", stage(auth) == Stage.LEGAL ? "legal" : "qa",
-                "csrfHeader", csrf.getHeaderName(),
-                "csrfToken", csrf.getToken());
-    }
+    // ------------------------------------------------------------ API types
+
+    /**
+     * One row awaiting review: the machine's claim ({@code value},
+     * {@code valueUnit}, {@code detail}) next to the article text it was
+     * parsed from. {@code askedCount}: how often citizens' answers cited the
+     * article (qa_log), which orders the queue.
+     */
+    public record QueueRow(String kind, long rowId, String lawId, String lawName, String article, String part,
+                           String value, String valueUnit, String detail, String rawExcerpt,
+                           String articleText, String headingPath, String sourceUrl,
+                           boolean qaDone, long askedCount) {}
+
+    public record Progress(String kind, long signedOff, long rejected, long readyForOfficial, long needsQa) {}
+
+    /**
+     * One review_event, as the desk shows it.
+     *
+     * @param event       qa_pass, approve, reject, undo_qa_pass, undo_approve,
+     *                    undo_reject, edit, claim_edited, removed, carried_over
+     * @param source      desk, load or db
+     * @param lost        the loader removed the row and did not carry its
+     *                    decision over in the same load
+     * @param textChanged the article text the event saw is not the text served now
+     */
+    public record HistoryEvent(long id, OffsetDateTime at, String kind, long rowId, String event, String source,
+                               String actor, String actorName, String lawId, String lawName, String article,
+                               String part, String value, String reason, String headingPath,
+                               boolean textChanged, boolean lost) {}
+
+    /** {@code reviewer} is no longer read: the account decides who acted. */
+    public record Decision(String kind, long rowId, String action, String reason) {}
+
+    // ------------------------------------------------------------ endpoints
 
     @GetMapping("/queue")
-    public List<Map<String, Object>> queue(
+    public List<QueueRow> queue(
             @RequestParam(required = false) String kind,
             @RequestParam(defaultValue = "60") int limit,
             Authentication auth) {
@@ -94,7 +123,9 @@ public class ReviewController {
         // that passed QA; before this, the QA queue also listed rows already
         // QA'd, so a developer kept re-reading work that was done.
         return jdbc.sql("""
-                SELECT q.*, l.name_mn AS law_name,
+                SELECT q.kind, q.row_id, q.law_id, l.name_mn AS law_name, q.article, q.part,
+                       q.value, q.value_unit, q.detail, q.raw_excerpt, q.article_text,
+                       q.heading_path, q.source_url, q.qa_done,
                        COALESCE(f.asked, 0) AS asked_count
                 FROM review_queue q
                 LEFT JOIN law l ON l.id = q.law_id
@@ -118,13 +149,15 @@ public class ReviewController {
                 .param("anyKind", kind == null || kind.isBlank())
                 .param("kind", kind == null ? "" : kind)
                 .param("lim", Math.max(1, Math.min(limit, 500)))
-                .query()
-                .listOfRows();
+                .query(QueueRow.class)
+                .list();
     }
 
     @GetMapping("/progress")
-    public List<Map<String, Object>> progress() {
-        return jdbc.sql("SELECT * FROM review_progress").query().listOfRows();
+    public List<Progress> progress() {
+        return jdbc.sql("SELECT kind, signed_off, rejected, ready_for_official, needs_qa FROM review_progress")
+                .query(Progress.class)
+                .list();
     }
 
     /**
@@ -158,7 +191,7 @@ public class ReviewController {
 
     /** Recent review events, newest first. {@code before} pages back by id. */
     @GetMapping("/history")
-    public List<Map<String, Object>> history(
+    public List<HistoryEvent> history(
             @RequestParam(required = false) String kind,
             @RequestParam(defaultValue = "false") boolean mine,
             @RequestParam(required = false) Long before,
@@ -178,8 +211,8 @@ public class ReviewController {
                 .param("who", auth.getName())
                 .param("before", before == null ? Long.MAX_VALUE : before)
                 .param("lim", Math.max(1, Math.min(limit, 200)))
-                .query()
-                .listOfRows();
+                .query(HistoryEvent.class)
+                .list();
     }
 
     /**
@@ -189,7 +222,7 @@ public class ReviewController {
      * one replaced is exactly what the reviewer should see.
      */
     @GetMapping("/history/provision")
-    public List<Map<String, Object>> provisionHistory(@RequestParam String kind, @RequestParam long rowId) {
+    public List<HistoryEvent> provisionHistory(@RequestParam String kind, @RequestParam long rowId) {
         String table = table(kind);
         Map<String, Object> row = jdbc.sql("SELECT law_id, article, part FROM " + table + " WHERE id = :id")
                 .param("id", rowId)
@@ -210,12 +243,17 @@ public class ReviewController {
                 .param("law", row.get("law_id"))
                 .param("article", row.get("article"))
                 .param("part", row.get("part") == null ? "" : row.get("part"))
-                .query()
-                .listOfRows();
+                .query(HistoryEvent.class)
+                .list();
     }
 
     @PostMapping("/decide")
-    public Map<String, Object> decide(@RequestBody Decision d, Authentication auth) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponse(responseCode = "404", description = "No such row",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "409", description = "Already decided, or not at this stage",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public void decide(@RequestBody Decision d, Authentication auth) {
         String table = table(d.kind());
         String action = action(d.action());
         Stage stage = stage(auth);
@@ -244,7 +282,6 @@ public class ReviewController {
                 .param("reason", reason(d.reason()))
                 .update();
         if (n == 0) throw whyNot(table, d.rowId(), action, auth.getName());
-        return Map.of("updated", n, "action", action);
     }
 
     /**
@@ -254,7 +291,12 @@ public class ReviewController {
      * clear every column, so undoing an approval also threw away the QA.
      */
     @PostMapping("/undo")
-    public Map<String, Object> undo(@RequestBody Decision d, Authentication auth) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponse(responseCode = "404", description = "No such row",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "409", description = "Not this account's decision, or the next stage acted",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public void undo(@RequestBody Decision d, Authentication auth) {
         String table = table(d.kind());
         String sql = switch (action(d.action())) {
             case "qa_pass" -> "UPDATE " + table + " SET qa_by=NULL, qa_at=NULL" + ACTOR
@@ -270,7 +312,6 @@ public class ReviewController {
             if (!exists(table, d.rowId())) throw new ReviewException(HttpStatus.NOT_FOUND, NOT_FOUND);
             throw new ReviewException(HttpStatus.CONFLICT, CANNOT_UNDO);
         }
-        return Map.of("updated", n);
     }
 
     // ---------------------------------------------------------------- helpers
@@ -278,8 +319,8 @@ public class ReviewController {
     static Stage stage(Authentication auth) {
         Set<String> roles = auth == null ? Set.of() : auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority).collect(Collectors.toSet());
-        if (roles.contains("ROLE_" + ReviewSecurityConfig.ROLE_OFFICIAL)) return Stage.LEGAL;
-        if (roles.contains("ROLE_" + ReviewSecurityConfig.ROLE_QA)) return Stage.QA;
+        if (roles.contains("ROLE_" + SecurityConfig.ROLE_OFFICIAL)) return Stage.LEGAL;
+        if (roles.contains("ROLE_" + SecurityConfig.ROLE_QA)) return Stage.QA;
         throw new AccessDeniedException("no review role");
     }
 
@@ -334,7 +375,7 @@ public class ReviewController {
     static final String OWN_QA = "Өөрийн шалгасан мөрийг өөрөө баталгаажуулж болохгүй.";
     static final String CANNOT_UNDO = "Зөвхөн өөрийн шийдвэрийг буцааж болно. "
             + "Дараагийн шат шийдвэр гаргасан бол буцаах боломжгүй.";
-    static final String FORBIDDEN = "Таны эрх энэ үйлдлийг хийхэд хүрэлцэхгүй.";
+    public static final String FORBIDDEN = "Таны эрх энэ үйлдлийг хийхэд хүрэлцэхгүй.";
 
     static class ReviewException extends RuntimeException {
         final HttpStatus status;
@@ -345,20 +386,17 @@ public class ReviewController {
     }
 
     @ExceptionHandler(ReviewException.class)
-    ResponseEntity<Map<String, String>> onReview(ReviewException e) {
-        return ResponseEntity.status(e.status).body(Map.of("message", e.getMessage()));
+    ResponseEntity<ApiError> onReview(ReviewException e) {
+        return ResponseEntity.status(e.status).body(new ApiError(e.getMessage()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    ResponseEntity<Map<String, String>> onBadRequest(IllegalArgumentException e) {
-        return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+    ResponseEntity<ApiError> onBadRequest(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(new ApiError(e.getMessage()));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    ResponseEntity<Map<String, String>> onForbidden() {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", FORBIDDEN));
+    ResponseEntity<ApiError> onForbidden() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError(FORBIDDEN));
     }
-
-    /** {@code reviewer} is no longer read: the account decides who acted. */
-    public record Decision(String kind, long rowId, String action, String reason) {}
 }

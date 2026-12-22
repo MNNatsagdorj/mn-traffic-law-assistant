@@ -1,0 +1,122 @@
+package mn.police.assistant.auth;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+
+import java.util.Locale;
+
+/**
+ * Who may call what. The backend serves two separate sites and nothing else:
+ * the citizen site (/api/chat, no login) and the admin site (/api/auth,
+ * /api/review, staff accounts). Any other path is refused.
+ *
+ * <p>Staff sign in through /api/auth/login (AuthController) into a session
+ * that lives in redis (spring-session), so several backend instances can
+ * share it. The session cookie is HttpOnly and SameSite=Strict; the admin
+ * site reaches the API through its own origin (the Vite dev proxy locally, a
+ * reverse proxy in production), so no CORS is configured or needed. Every
+ * POST but /api/chat carries a CSRF token from /api/auth/me.
+ *
+ * <p>Accounts are rows of {@code reviewer} (005_reviewers.sql) with one role:
+ * {@code qa} (developer QA) or {@code official} (legal sign-off). Approving a
+ * row is what lets the chat serve it (app.review.gate=true), which is why the
+ * desk needs to know who approves and whether they may.
+ */
+@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    public static final String ROLE_QA = "QA";
+    public static final String ROLE_OFFICIAL = "OFFICIAL";
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                            CsrfTokenRepository csrfTokens,
+                                            SecurityContextRepository contexts) throws Exception {
+        http
+            .authorizeHttpRequests(a -> a
+                    .requestMatchers("/api/review/**").hasAnyRole(ROLE_QA, ROLE_OFFICIAL)
+                    .requestMatchers("/api/auth/**", "/api/chat", "/api/chat/**", "/error").permitAll()
+                    // exists only where springdoc.api-docs.enabled (profile local)
+                    .requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll()
+                    .anyRequest().denyAll())
+            // Public endpoints accept no credentials, so there is nothing for
+            // a forged request to borrow.
+            .csrf(c -> c.csrfTokenRepository(csrfTokens)
+                    .ignoringRequestMatchers("/api/chat", "/api/chat/**"))
+            .securityContext(c -> c.securityContextRepository(contexts))
+            // An API: 401 without a WWW-Authenticate challenge, so no browser
+            // login dialog, and no redirects to a login page.
+            .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+            .httpBasic(AbstractHttpConfigurer::disable)
+            .formLogin(AbstractHttpConfigurer::disable)
+            .logout(AbstractHttpConfigurer::disable)
+            .requestCache(AbstractHttpConfigurer::disable);
+        return http.build();
+    }
+
+    /** Shared with AuthController, which rotates the token at sign-in. */
+    @Bean
+    CsrfTokenRepository csrfTokenRepository() {
+        return new HttpSessionCsrfTokenRepository();
+    }
+
+    /** Shared with AuthController, which saves the context at sign-in. */
+    @Bean
+    SecurityContextRepository securityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    /** Public for the DB tests, which sign in as the backend's own DB role. */
+    @Bean
+    public UserDetailsService reviewers(JdbcClient jdbc) {
+        return username -> jdbc.sql("""
+                        SELECT username, password_hash, role, display_name FROM reviewer
+                        WHERE username = :u AND disabled_at IS NULL
+                        """)
+                .param("u", normalize(username))
+                .query((rs, n) -> new StaffUser(
+                        rs.getString("username"),
+                        rs.getString("password_hash"),
+                        rs.getString("role"),
+                        rs.getString("display_name")))
+                .optional()
+                .orElseThrow(() -> new UsernameNotFoundException("no active reviewer"));
+    }
+
+    /** Usernames are stored lower-case (005's CHECK); sign-in ignores case and spaces. */
+    static String normalize(String username) {
+        return username == null ? "" : username.strip().toLowerCase(Locale.ROOT);
+    }
+
+    @Bean
+    AuthenticationManager authenticationManager(UserDetailsService reviewers, PasswordEncoder passwords) {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(passwords);
+        provider.setUserDetailsService(reviewers);
+        return new ProviderManager(provider);
+    }
+
+    /** pgcrypto's crypt(pw, gen_salt('bf')) writes $2a$ bcrypt, which this reads. */
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+}

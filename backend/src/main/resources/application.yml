@@ -34,7 +34,36 @@ app:
     # roughly doubles latency; ChatService strips a <think> block either way.
     disable-thinking: true
 
+server:
+  servlet:
+    session:
+      cookie:
+        # The admin site calls the API from its own origin (dev proxy, reverse
+        # proxy), so Strict costs nothing and stops cross-site requests from
+        # carrying the session at all. Secure needs HTTPS: on in production.
+        same-site: strict
+        http-only: true
+        secure: ${SESSION_COOKIE_SECURE:true}
+
+springdoc:
+  # The OpenAPI document is for building the web apps, not for the public:
+  # on only in the local profile and in OpenApiSpecTest.
+  api-docs:
+    enabled: false
+  paths-to-match: /api/**
+  default-produces-media-type: application/json
+  writer-with-order-by-keys: true
+
 spring:
+  session:
+    # Staff sessions in redis, so any backend instance can serve the admin site.
+    timeout: 30m
+    redis:
+      namespace: traffic:session
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/traffic}
     # traffic_app (007_app_role.sql): reads, and the review desk's decisions.

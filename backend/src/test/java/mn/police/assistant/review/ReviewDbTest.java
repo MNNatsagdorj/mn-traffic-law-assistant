@@ -1,6 +1,9 @@
 package mn.police.assistant.review;
 
+import mn.police.assistant.auth.AuthController;
+import mn.police.assistant.auth.SecurityConfig;
 import mn.police.assistant.review.ReviewController.Decision;
+import mn.police.assistant.review.ReviewController.HistoryEvent;
 import mn.police.assistant.review.ReviewController.ReviewException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -93,8 +96,8 @@ class ReviewDbTest {
 
     List<Long> queue(Authentication who) {
         return desk.queue(null, 500, who).stream()
-                .filter(r -> LAW.equals(r.get("law_id")))
-                .map(r -> ((Number) r.get("row_id")).longValue())
+                .filter(r -> LAW.equals(r.lawId()))
+                .map(ReviewController.QueueRow::rowId)
                 .toList();
     }
 
@@ -200,13 +203,19 @@ class ReviewDbTest {
     }
 
     @Test
-    void meReportsTheAccountNotWhatThePageTyped() {
-        Map<String, Object> me = desk.me(OFF, new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "tok"));
-        assertThat(me).containsEntry("username", "t_off")
-                .containsEntry("displayName", "Name t_off")
-                .containsEntry("stage", "legal")
-                .containsEntry("csrfToken", "tok");
-        assertThat(desk.me(DEV, new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "t"))).containsEntry("stage", "qa");
+    void signInLoadsTheAccountItsRoleAndName() {
+        // what /api/auth/login authenticates against, and what /api/auth/me then reports
+        var account = new SecurityConfig().reviewers(jdbc).loadUserByUsername("  T_Off ");
+        assertThat(account.getAuthorities()).extracting(Object::toString).containsExactly("ROLE_OFFICIAL");
+        var signedIn = UsernamePasswordAuthenticationToken.authenticated(account, null, account.getAuthorities());
+        AuthController.Me me = new AuthController(null, null, null)
+                .me(signedIn, new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "tok"));
+        assertThat(me).isEqualTo(new AuthController.Me(true, "t_off", "Name t_off", "official", "legal",
+                "X-CSRF-TOKEN", "tok"));
+
+        jdbc.sql("UPDATE reviewer SET disabled_at = now() WHERE username = 't_off'").update();
+        assertThatThrownBy(() -> new SecurityConfig().reviewers(jdbc).loadUserByUsername("t_off"))
+                .isInstanceOf(org.springframework.security.core.userdetails.UsernameNotFoundException.class);
     }
 
     // ------------------------------------------------------------ history
@@ -290,12 +299,11 @@ class ReviewDbTest {
 
     // ------------------------------------------------------- history on the desk
 
-    /** What the desk shows for one entry: "event actor_name #row value [lost] [text_changed]". */
-    static List<String> shown(List<Map<String, Object>> events) {
-        return events.stream().map(e -> e.get("event") + " " + e.get("actor_name") + " #"
-                + e.get("row_id") + " " + e.get("value")
-                + (Boolean.TRUE.equals(e.get("lost")) ? " lost" : "")
-                + (Boolean.TRUE.equals(e.get("text_changed")) ? " text_changed" : "")).toList();
+    /** What the desk shows for one entry: "event actorName #row value [lost] [text_changed]". */
+    static List<String> shown(List<HistoryEvent> events) {
+        return events.stream().map(e -> e.event() + " " + e.actorName() + " #" + e.rowId() + " " + e.value()
+                + (e.lost() ? " lost" : "")
+                + (e.textChanged() ? " text_changed" : "")).toList();
     }
 
     void asLoader(Runnable load) {
@@ -364,21 +372,22 @@ class ReviewDbTest {
         desk.decide(d("penalty", p1, "approve"), OFF);
         desk.decide(d("deadline", d1, "reject"), DEV);
 
-        List<Map<String, Object>> page1 = desk.history(null, false, null, 3, DEV);
+        List<HistoryEvent> page1 = desk.history(null, false, null, 3, DEV);
         assertThat(shown(page1)).containsExactly(
                 "reject Name t_dev #" + d1 + " 5 day · appeal",
                 "approve Name t_off #" + p1 + " 100 нэгж · individual",
                 "qa_pass Name t_dev2 #" + p2 + " 100 нэгж · individual");
-        assertThat(page1.get(1)).containsEntry("law_name", "Туршилтын хууль")
-                .containsEntry("article", "0.1").containsEntry("part", "1")
-                .containsEntry("heading_path", "0.1 дүгээр зүйл. Туршилт");
-        long last = ((Number) page1.get(2).get("id")).longValue();
+        assertThat(page1.get(1)).extracting(HistoryEvent::lawName, HistoryEvent::article, HistoryEvent::part,
+                        HistoryEvent::headingPath, HistoryEvent::source, HistoryEvent::actor)
+                .containsExactly("Туршилтын хууль", "0.1", "1", "0.1 дүгээр зүйл. Туршилт", "desk", "t_off");
+        assertThat(page1.get(1).at()).isNotNull();
+        long last = page1.get(2).id();
         assertThat(shown(desk.history(null, false, last, 1, DEV)))
                 .containsExactly("qa_pass Name t_dev #" + p1 + " 100 нэгж · individual");
 
-        assertThat(desk.history(null, true, null, 50, DEV)).extracting(e -> e.get("event"))
+        assertThat(desk.history(null, true, null, 50, DEV)).extracting(HistoryEvent::event)
                 .containsExactly("reject", "qa_pass");
-        assertThat(desk.history("penalty", true, null, 50, DEV)).extracting(e -> e.get("event"))
+        assertThat(desk.history("penalty", true, null, 50, DEV)).extracting(HistoryEvent::event)
                 .containsExactly("qa_pass");
         assertThatThrownBy(() -> desk.history("x", false, null, 50, DEV)).isInstanceOf(IllegalArgumentException.class);
     }

@@ -1,0 +1,13 @@
+# Profile "local": everything on this PC (README, "Running it locally").
+#   SPRING_PROFILES_ACTIVE=local SPRING_DATASOURCE_PASSWORD=... java -jar target/traffic-assistant-0.1.0.jar
+# The admin site's dev server (web-admin, port 5174) proxies /api here.
+server:
+  port: 8088
+  servlet:
+    session:
+      cookie:
+        secure: false   # plain http on localhost
+
+springdoc:
+  api-docs:
+    enabled: true

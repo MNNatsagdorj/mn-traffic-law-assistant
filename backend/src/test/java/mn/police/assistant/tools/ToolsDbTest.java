@@ -110,8 +110,9 @@ class ToolsDbTest {
         var developer = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                 .authenticated("dev", null, List.of(
                         new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_QA")));
-        List<Map<String, Object>> rows = new ReviewController(jdbc).queue("penalty", 500, developer);
+        List<ReviewController.QueueRow> rows = new ReviewController(jdbc).queue("penalty", 500, developer);
         assertThat(rows).isNotEmpty();
+        assertThat(rows).allSatisfy(r -> assertThat(r.kind()).isEqualTo("penalty"));
         String detail = jdbc.sql("SELECT detail FROM review_queue WHERE kind='penalty' "
                 + "AND law_id='zorchil' AND article='14.7' AND part='5.3'")
                 .query(String.class).single();
