@@ -1,9 +1,10 @@
 package mn.police.assistant.review;
 
+import mn.police.assistant.auth.ReviewerRepository;
 import mn.police.assistant.auth.SecurityConfig;
 import mn.police.assistant.review.ReviewController.Decision;
-import mn.police.assistant.review.ReviewController.HistoryEvent;
-import mn.police.assistant.review.ReviewController.QueueRow;
+import mn.police.assistant.review.ReviewRepository.HistoryEvent;
+import mn.police.assistant.review.ReviewRepository.QueueRow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,7 +45,7 @@ class AppRoleDbTest {
             new DriverManagerDataSource(System.getenv("IT_DB_URL"), "traffic", "traffic");
     final DataSourceTransactionManager txm = new DataSourceTransactionManager(ds);
     final JdbcClient jdbc = JdbcClient.create(ds);   // joins the test's transaction
-    final ReviewController desk = new ReviewController(jdbc);
+    final ReviewController desk = new ReviewController(new ReviewRepository(jdbc));
     TransactionStatus tx;
 
     static final Authentication DEV = auth("t_dev", "QA");
@@ -102,7 +103,7 @@ class AppRoleDbTest {
                 .isEqualTo("traffic_app traffic_app");
 
         // sign-in, the queue
-        assertThat(new SecurityConfig().reviewers(jdbc).loadUserByUsername("T_Dev").getAuthorities())
+        assertThat(new SecurityConfig().reviewers(new ReviewerRepository(jdbc)).loadUserByUsername("T_Dev").getAuthorities())
                 .extracting(GrantedAuthority::getAuthority).containsExactly("ROLE_QA");
         assertThat(desk.queue(null, 500, DEV)).extracting(QueueRow::rowId).contains(p1, p2);
 

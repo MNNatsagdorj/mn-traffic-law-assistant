@@ -24,9 +24,9 @@ class LawToolsTest {
 
     @Test
     void aggregateKeepsTheLicenceBoundHonest() {
-        var fixed = new LawTools.Row(400, true, 12, 12, 7, 30, false);
-        var upTo = new LawTools.Row(500, true, null, 24, null, null, true);
-        var plain = new LawTools.Row(50, false, null, null, null, null, true);
+        var fixed = new PenaltyRepository.Row(400, true, 12, 12, 7, 30, false);
+        var upTo = new PenaltyRepository.Row(500, true, null, 24, null, null, true);
+        var plain = new PenaltyRepository.Row(50, false, null, null, null, null, true);
 
         var one = LawTools.aggregate(List.of(fixed), 1000, "unknown");
         assertThat(one.mntMin()).isEqualTo(400_000L);

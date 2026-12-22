@@ -1,9 +1,10 @@
 package mn.police.assistant.review;
 
 import mn.police.assistant.auth.AuthController;
+import mn.police.assistant.auth.ReviewerRepository;
 import mn.police.assistant.auth.SecurityConfig;
 import mn.police.assistant.review.ReviewController.Decision;
-import mn.police.assistant.review.ReviewController.HistoryEvent;
+import mn.police.assistant.review.ReviewRepository.HistoryEvent;
 import mn.police.assistant.review.ReviewController.ReviewException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,7 +44,7 @@ class ReviewDbTest {
             new DriverManagerDataSource(System.getenv("IT_DB_URL"), "traffic", "traffic");
     final DataSourceTransactionManager txm = new DataSourceTransactionManager(ds);
     final JdbcClient jdbc = JdbcClient.create(ds);   // joins the test's transaction
-    final ReviewController desk = new ReviewController(jdbc);
+    final ReviewController desk = new ReviewController(new ReviewRepository(jdbc));
     TransactionStatus tx;
 
     static final Authentication DEV = auth("t_dev", "QA");
@@ -97,7 +98,7 @@ class ReviewDbTest {
     List<Long> queue(Authentication who) {
         return desk.queue(null, 500, who).stream()
                 .filter(r -> LAW.equals(r.lawId()))
-                .map(ReviewController.QueueRow::rowId)
+                .map(ReviewRepository.QueueRow::rowId)
                 .toList();
     }
 
@@ -205,7 +206,7 @@ class ReviewDbTest {
     @Test
     void signInLoadsTheAccountItsRoleAndName() {
         // what /api/auth/login authenticates against, and what /api/auth/me then reports
-        var account = new SecurityConfig().reviewers(jdbc).loadUserByUsername("  T_Off ");
+        var account = new SecurityConfig().reviewers(new ReviewerRepository(jdbc)).loadUserByUsername("  T_Off ");
         assertThat(account.getAuthorities()).extracting(Object::toString).containsExactly("ROLE_OFFICIAL");
         var signedIn = UsernamePasswordAuthenticationToken.authenticated(account, null, account.getAuthorities());
         AuthController.Me me = new AuthController(null, null, null)
@@ -214,7 +215,7 @@ class ReviewDbTest {
                 "X-CSRF-TOKEN", "tok"));
 
         jdbc.sql("UPDATE reviewer SET disabled_at = now() WHERE username = 't_off'").update();
-        assertThatThrownBy(() -> new SecurityConfig().reviewers(jdbc).loadUserByUsername("t_off"))
+        assertThatThrownBy(() -> new SecurityConfig().reviewers(new ReviewerRepository(jdbc)).loadUserByUsername("t_off"))
                 .isInstanceOf(org.springframework.security.core.userdetails.UsernameNotFoundException.class);
     }
 

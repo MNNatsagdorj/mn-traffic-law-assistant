@@ -1,6 +1,5 @@
 package mn.police.assistant.retrieval;
 
-import mn.police.assistant.retrieval.HybridRetriever.Chunk;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

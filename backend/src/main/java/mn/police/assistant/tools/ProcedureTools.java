@@ -2,16 +2,13 @@ package mn.police.assistant.tools;
 
 import mn.police.assistant.chat.AnswerContract.Deadline;
 import mn.police.assistant.chat.ToolLedger;
+import mn.police.assistant.tools.ProcedureRepository.Procedure;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-import java.sql.Array;
-import java.sql.SQLException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
@@ -48,13 +45,13 @@ public class ProcedureTools {
     static final List<String> TRAFFIC_LAWS = List.of(
             "zorchil_shalgan", "zorchil", "zamiin_ab", "durem", "daatgal", "avto_teever");
 
-    private final JdbcClient jdbc;
+    private final ProcedureRepository procedures;
     /** Same switch as LawTools: serve only official-signed rows when true. */
     private final boolean gate;
 
-    public ProcedureTools(JdbcClient jdbc,
+    public ProcedureTools(ProcedureRepository procedures,
                           @Value("${app.review.gate:true}") boolean gate) {
-        this.jdbc = jdbc;
+        this.procedures = procedures;
         this.gate = gate;
     }
 
@@ -84,35 +81,8 @@ public class ProcedureTools {
         if (kind == null || !KINDS.contains(kind.trim())) {
             return List.of();   // model-chosen string; never let it reach the CAST
         }
-        String[] laws = law == null || law.isBlank()
-                ? TRAFFIC_LAWS.toArray(String[]::new)
-                : new String[]{law.trim()};
-        List<Deadline> out = jdbc.sql("""
-                SELECT d.id, d.kind::TEXT, d.duration_value, d.duration_unit,
-                       d.day_basis::TEXT, d.trigger_event,
-                       cc.text AS consequence, d.chunk_id
-                FROM deadline d
-                LEFT JOIN chunk cc ON cc.chunk_id = d.consequence_chunk_id
-                WHERE d.kind = CAST(:kind AS deadline_kind)
-                  AND d.law_id = ANY(:laws)
-                  AND d.rejected_at IS NULL
-                  AND (NOT :gate OR d.verified_at IS NOT NULL)
-                -- Shortest window first, compared in days: '1 month' is not
-                -- shorter than '5 days', and 5 working days outlast 5 calendar days.
-                ORDER BY d.duration_value
-                         * CASE d.duration_unit WHEN 'day' THEN 1 WHEN 'week' THEN 7
-                                                WHEN 'month' THEN 30 ELSE 365 END
-                         * CASE WHEN d.day_basis = 'working' THEN 1.4 ELSE 1 END,
-                         d.id
-                LIMIT 12
-                """)
-                .param("kind", kind.trim())
-                .param("laws", laws)
-                .param("gate", gate)
-                .query((rs, n) -> new Deadline(rs.getLong(1), rs.getString(2),
-                        rs.getInt(3), rs.getString(4), rs.getString(5),
-                        rs.getString(6), rs.getString(7), rs.getString(8)))
-                .list();
+        List<String> laws = law == null || law.isBlank() ? TRAFFIC_LAWS : List.of(law.trim());
+        List<Deadline> out = procedures.deadlines(kind.trim(), laws, gate);
         ledger.deadlines(out);
         return out;
     }
@@ -131,29 +101,8 @@ public class ProcedureTools {
             ToolContext toolContext) {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.PROCEDURE);
-        List<Procedure> out = jdbc.sql("""
-                SELECT id, topic_mn, summary_mn, steps_mn::TEXT, office_note_mn,
-                       citation_chunk_ids
-                FROM procedure
-                WHERE reviewed_at IS NOT NULL
-                  AND topic_mn %> :topic
-                ORDER BY word_similarity(:topic, topic_mn) DESC
-                LIMIT 3
-                """)
-                .param("topic", topic)
-                .query((rs, n) -> new Procedure(rs.getString(1), rs.getString(2),
-                        rs.getString(3), rs.getString(4), rs.getString(5),
-                        strings(rs.getArray(6))))
-                .list();
+        List<Procedure> out = procedures.reviewed(topic);
         out.forEach(p -> ledger.sawChunks(p.citationChunkIds()));
         return out;
     }
-
-    private static List<String> strings(Array a) throws SQLException {
-        return a == null ? List.of() : Arrays.asList((String[]) a.getArray());
-    }
-
-    public record Procedure(String id, String topicMn, String summaryMn,
-                            String stepsJson, String officeNoteMn,
-                            List<String> citationChunkIds) {}
 }

@@ -2,7 +2,6 @@ package mn.police.assistant.retrieval;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import mn.police.assistant.retrieval.HybridRetriever.Chunk;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -39,7 +38,7 @@ class RetrievalBenchmarkTest {
         var ds = new DriverManagerDataSource(System.getenv("IT_DB_URL"), "traffic", "traffic");
         var jdbc = JdbcClient.create(ds);
         var emb = new EmbeddingClient(RestClient.builder(), System.getenv("IT_TEI_URL"), 1024);
-        var r = new HybridRetriever(jdbc, emb);
+        var r = new HybridRetriever(new ChunkRepository(jdbc), emb);
 
         for (String file : List.of("questions_answerable.jsonl", "questions_procedural.jsonl")) {
             List<JsonNode> qs = load(Path.of("..", file));

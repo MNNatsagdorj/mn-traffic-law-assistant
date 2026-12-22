@@ -2,8 +2,10 @@ package mn.police.assistant.tools;
 
 import mn.police.assistant.chat.AnswerContract.Deadline;
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
+import mn.police.assistant.retrieval.ChunkRepository;
 import mn.police.assistant.retrieval.HybridRetriever;
 import mn.police.assistant.review.ReviewController;
+import mn.police.assistant.review.ReviewRepository;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -44,7 +46,7 @@ class ToolsDbTest {
     static void close() { ds.close(); }
 
     static LawTools law(boolean gate) {
-        return new LawTools(new HybridRetriever(jdbc, null), jdbc, gate, false);
+        return new LawTools(new HybridRetriever(new ChunkRepository(jdbc), null), new PenaltyRepository(jdbc), gate, false);
     }
 
     @Test
@@ -88,19 +90,19 @@ class ToolsDbTest {
     @Test
     void gateOnServesNothingUntilAnOfficialSignsOff() {
         assertThat(law(true).calculatePenalty("zorchil", "14.7", "individual", "5", null)).isNull();
-        assertThat(new ProcedureTools(jdbc, true).getDeadlines("appeal", null, null)).isEmpty();
+        assertThat(new ProcedureTools(new ProcedureRepository(jdbc), true).getDeadlines("appeal", null, null)).isEmpty();
     }
 
     @Test
     void appealDeadlinesDefaultToTheTrafficPath() {
-        List<Deadline> d = new ProcedureTools(jdbc, false).getDeadlines("appeal", null, null);
+        List<Deadline> d = new ProcedureTools(new ProcedureRepository(jdbc), false).getDeadlines("appeal", null, null);
         assertThat(d).isNotEmpty();
         assertThat(d).allSatisfy(x -> assertThat(x.chunkId()).startsWith("zorchil_shalgan:"));
         assertThat(d.get(0).value()).isEqualTo(5);
         assertThat(d.get(0).dayBasis()).isEqualTo("working");
         assertThat(d).allSatisfy(x -> assertThat(x.id()).isNotNull());
 
-        List<Deadline> civil = new ProcedureTools(jdbc, false).getDeadlines("appeal", "irgenii_heregt", null);
+        List<Deadline> civil = new ProcedureTools(new ProcedureRepository(jdbc), false).getDeadlines("appeal", "irgenii_heregt", null);
         assertThat(civil).isNotEmpty()
                 .allSatisfy(x -> assertThat(x.chunkId()).startsWith("irgenii_heregt:"));
     }
@@ -110,7 +112,7 @@ class ToolsDbTest {
         var developer = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                 .authenticated("dev", null, List.of(
                         new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_QA")));
-        List<ReviewController.QueueRow> rows = new ReviewController(jdbc).queue("penalty", 500, developer);
+        List<ReviewRepository.QueueRow> rows = new ReviewController(new ReviewRepository(jdbc)).queue("penalty", 500, developer);
         assertThat(rows).isNotEmpty();
         assertThat(rows).allSatisfy(r -> assertThat(r.kind()).isEqualTo("penalty"));
         String detail = jdbc.sql("SELECT detail FROM review_queue WHERE kind='penalty' "

@@ -12,7 +12,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import mn.police.assistant.review.ReviewRepository;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -50,7 +50,7 @@ class SecurityTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @MockitoBean JdbcClient jdbc;
+    @MockitoBean ReviewRepository reviews;
     @MockitoBean ChatService chat;
     @MockitoBean UserDetailsService reviewers;
 
@@ -123,7 +123,7 @@ class SecurityTest {
         mvc.perform(postJson("/api/auth/logout", "", session, after)).andExpect(status().isNoContent());
         assertThat(session.isInvalid()).isTrue();
         mvc.perform(get("/api/review/queue").session(session)).andExpect(status().isUnauthorized());
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(reviews);
     }
 
     @Test
@@ -153,7 +153,7 @@ class SecurityTest {
         mvc.perform(get("/api/review/queue").with(httpBasic("t_dev", PASSWORD)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().doesNotExist("WWW-Authenticate"));
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(reviews);
     }
 
     @Test
@@ -165,7 +165,7 @@ class SecurityTest {
         mvc.perform(post("/api/review/decide").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(APPROVE))
                 .andExpect(status().isUnauthorized());
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(reviews);
     }
 
     @Test
@@ -198,7 +198,7 @@ class SecurityTest {
                         .content("{\"kind\":\"penalty\",\"rowId\":1,\"action\":\"qa_pass\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value(ReviewController.FORBIDDEN));
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(reviews);
     }
 
     @Test
@@ -206,7 +206,7 @@ class SecurityTest {
     void aDecisionWithoutTheCsrfTokenIsRefused() throws Exception {
         mvc.perform(post("/api/review/decide").contentType(MediaType.APPLICATION_JSON).content(APPROVE))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(reviews);
     }
 
     @Test
@@ -218,6 +218,6 @@ class SecurityTest {
         mvc.perform(post("/api/review/undo").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"kind\":\"penalty\",\"rowId\":1}"))
                 .andExpect(status().isBadRequest());
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(reviews);
     }
 }

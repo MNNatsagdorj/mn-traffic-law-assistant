@@ -3,11 +3,11 @@ package mn.police.assistant.tools;
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
 import mn.police.assistant.chat.ToolLedger;
 import mn.police.assistant.retrieval.HybridRetriever;
+import mn.police.assistant.tools.PenaltyRepository.Row;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -71,7 +71,7 @@ public class LawTools {
             + "шүүх гаргана.";
 
     private final HybridRetriever retriever;
-    private final JdbcClient jdbc;
+    private final PenaltyRepository penalties;
 
     /**
      * app.review.gate — true: serve only rows an official signed off
@@ -81,11 +81,11 @@ public class LawTools {
     private final boolean gate;
     private final boolean official;
 
-    public LawTools(HybridRetriever retriever, JdbcClient jdbc,
+    public LawTools(HybridRetriever retriever, PenaltyRepository penalties,
                     @Value("${app.review.gate:true}") boolean gate,
                     @Value("${app.branding.official:false}") boolean official) {
         this.retriever = retriever;
-        this.jdbc = jdbc;
+        this.penalties = penalties;
         this.gate = gate;
         this.official = official;
     }
@@ -192,24 +192,18 @@ public class LawTools {
                     null, null, subj, false);
         }
 
-        // Newest rate that is already in force. A future-dated row (a unit
-        // change enacted but not yet effective) must not be served early.
-        long mntPerUnit = Long.parseLong(jdbc
-                .sql("SELECT value FROM config WHERE key='mnt_per_unit' "
-                   + "AND valid_from <= CURRENT_DATE "
-                   + "ORDER BY valid_from DESC LIMIT 1")
-                .query(String.class).single());
+        long mntPerUnit = penalties.mntPerUnit();
 
         String art = HybridRetriever.normalizeArticle(article);
         String p = normalizePart(art, part);
-        List<Row> rows = fetchRows(law, art, subj, p);
+        List<Row> rows = penalties.rows(law, art, subj, p, gate);
         String served = subj;
         if (rows.isEmpty() && !"unknown".equals(subj)) {
             // The parser could not tell whom a sentence penalises for roughly
             // one row in eight (subject 'unknown'). For an estimate that is
             // better than silence; the subject in the result tells the model
             // to hedge.
-            rows = fetchRows(law, art, "unknown", p);
+            rows = penalties.rows(law, art, "unknown", p, gate);
             served = "unknown";
         }
         PenaltyRange result = rows.isEmpty() ? null : aggregate(rows, mntPerUnit, served);
@@ -261,29 +255,6 @@ public class LawTools {
         return m.find() ? m.group() : "";
     }
 
-    private List<Row> fetchRows(String law, String article, String subj, String part) {
-        return jdbc.sql("""
-                SELECT unit_count, licence_deprived, licence_months_min,
-                       licence_months_max, detention_days_min, detention_days_max,
-                       (verified_at IS NOT NULL) AS verified
-                FROM penalty
-                WHERE law_id=:law AND article=:article AND subject=CAST(:subj AS penalty_subject)
-                  AND (:anyPart OR part = :part OR starts_with(part, :part || '.'))
-                  AND rejected_at IS NULL
-                  AND (NOT :gate OR verified_at IS NOT NULL)
-                """)
-                .param("law", law).param("article", article)
-                .param("subj", subj)
-                .param("anyPart", part == null)
-                .param("part", part == null ? "" : part)
-                .param("gate", gate)
-                .query((rs, n) -> new Row(rs.getInt(1), rs.getBoolean(2),
-                        (Integer) rs.getObject(3), (Integer) rs.getObject(4),
-                        (Integer) rs.getObject(5), (Integer) rs.getObject(6),
-                        rs.getBoolean(7)))
-                .list();
-    }
-
     @Tool(description = """
             Call when the question is outside traffic law, when retrieval found
             nothing relevant, or when the person describes injury, death, or an
@@ -303,7 +274,4 @@ public class LawTools {
 
     public record SearchHit(String chunkId, String lawId, String article,
                             String citation, String text, Integer lastAmendedYear) {}
-
-    record Row(int units, boolean licenceDeprived, Integer licenceMin, Integer licenceMax,
-               Integer detentionMin, Integer detentionMax, boolean verified) {}
 }

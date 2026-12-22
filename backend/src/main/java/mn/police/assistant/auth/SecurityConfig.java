@@ -3,7 +3,6 @@ package mn.police.assistant.auth;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -87,18 +86,8 @@ public class SecurityConfig {
 
     /** Public for the DB tests, which sign in as the backend's own DB role. */
     @Bean
-    public UserDetailsService reviewers(JdbcClient jdbc) {
-        return username -> jdbc.sql("""
-                        SELECT username, password_hash, role, display_name FROM reviewer
-                        WHERE username = :u AND disabled_at IS NULL
-                        """)
-                .param("u", normalize(username))
-                .query((rs, n) -> new StaffUser(
-                        rs.getString("username"),
-                        rs.getString("password_hash"),
-                        rs.getString("role"),
-                        rs.getString("display_name")))
-                .optional()
+    public UserDetailsService reviewers(ReviewerRepository accounts) {
+        return username -> accounts.findActive(normalize(username))
                 .orElseThrow(() -> new UsernameNotFoundException("no active reviewer"));
     }
 

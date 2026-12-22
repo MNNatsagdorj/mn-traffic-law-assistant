@@ -7,10 +7,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import mn.police.assistant.chat.AnswerContract.Deadline;
 import mn.police.assistant.chat.AnswerContract.Option;
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
+import mn.police.assistant.retrieval.ChunkRepository;
 import mn.police.assistant.retrieval.EmbeddingClient;
 import mn.police.assistant.retrieval.HybridRetriever;
 import mn.police.assistant.tools.LawTools;
 import mn.police.assistant.tools.LawTools.SearchHit;
+import mn.police.assistant.tools.PenaltyRepository;
+import mn.police.assistant.tools.ProcedureRepository;
 import mn.police.assistant.tools.ProcedureTools;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -73,7 +76,7 @@ class GenerationProbeTest {
     void dumpSearchHits() throws IOException {
         JdbcClient jdbc = jdbc();
         var emb = new EmbeddingClient(RestClient.builder(), System.getenv("IT_TEI_URL"), 1024);
-        var tools = new LawTools(new HybridRetriever(jdbc, emb), jdbc, false, false);
+        var tools = new LawTools(new HybridRetriever(new ChunkRepository(jdbc), emb), new PenaltyRepository(jdbc), false, false);
         Map<String, List<SearchHit>> out = new LinkedHashMap<>();
         for (Probe p : PROBES) out.put(p.id(), tools.searchLaw(p.q(), null, null));
         M.writerWithDefaultPrettyPrinter().writeValue(Path.of(System.getenv("IT_PROBE_FILE")).toFile(), out);
@@ -83,8 +86,8 @@ class GenerationProbeTest {
     @EnabledIfEnvironmentVariable(named = "IT_LLM_URL", matches = ".+")
     void probe() throws IOException {
         JdbcClient jdbc = jdbc();
-        var law = new LawTools(new HybridRetriever(jdbc, null), jdbc, false, false);
-        var proc = new ProcedureTools(jdbc, false);
+        var law = new LawTools(new HybridRetriever(new ChunkRepository(jdbc), null), new PenaltyRepository(jdbc), false, false);
+        var proc = new ProcedureTools(new ProcedureRepository(jdbc), false);
         JsonNode dumped = M.readTree(Path.of(System.getenv("IT_PROBE_FILE")).toFile());
         var http = RestClient.builder().baseUrl(System.getenv("IT_LLM_URL"))
                 .requestFactory(new org.springframework.http.client.JdkClientHttpRequestFactory(
