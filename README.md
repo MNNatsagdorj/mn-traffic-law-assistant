@@ -99,16 +99,18 @@ docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 004_sanctions.sq
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 005_reviewers.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 006_review_history.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 007_app_role.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 008_admin.sql
 psql postgresql://traffic:traffic@localhost:5432/traffic -c '\dt'   # sanity
 
 python embed_load.py --corpus corpus.jsonl     # refuses to run without 004
 ```
 
-`init.sql` runs only when the `pgdata` volume is created; 002–007 are
-applied by hand after it, in that order. After a schema change:
-`docker compose down -v && docker compose up -d db`, then re-apply 002–007.
-`down -v` also deletes `review_event`, the review history: export it first
-once anyone has signed anything off.
+`init.sql` runs only when the `pgdata` volume is created; 002–008 are
+applied by hand after it, in that order. Re-running 007 resets the backend
+role's grants to 007's list: re-run 008 after it. After a schema change:
+`docker compose down -v && docker compose up -d db`, then re-apply 002–008.
+`down -v` also deletes `review_event`, the review history, `account_event`,
+`pii_access` and the question log: export them first once they matter.
 
 The backend logs in as `traffic_app` (007), not as the owner `traffic`. It
 can read what the chat and the desk show and set the review columns, and
@@ -128,21 +130,61 @@ failed for user "traffic_app"`. `traffic` stays the login for migrations and
 `embed_load.py` — keep it off the backend's host. `down -v` drops the role
 with the data: re-apply 007 and set the password again.
 
-Review desk accounts (005): one per person, role `qa` (developer) or
-`official`. From `psql`, so the password stays out of shell history:
+Accounts (005, 008): one per person, one role each. `qa` (developer) and
+`official` work the review desk; a `superadmin` manages those accounts from
+the admin site and is the only one who reads citizens' questions. Plan for
+one or two super-admins. They are made in `psql`, never from the site: the
+backend's role cannot create a super-admin, make an account one, or change
+one (008's trigger refuses it). The first one, so the password stays out of
+shell history:
 
 ```sql
 \prompt 'password: ' pw
 INSERT INTO reviewer (username, display_name, role, password_hash)
-VALUES ('bat', 'Бат-Эрдэнэ Д.', 'official', crypt(:'pw', gen_salt('bf', 10)));
+VALUES ('boldoo', 'Болдбаатар Г.', 'superadmin', crypt(:'pw', gen_salt('bf', 10)));
 ```
+
+The super-admin then creates the `qa` and `official` accounts on the admin
+site (Бүртгэл), and each person changes their password from the header
+(Нууц үг, at least 12 characters). Every change to an account, from the site
+or from `psql`, is appended to `account_event` with who made it.
+
+### Question log
+
+Each answered question is stored in `qa_log`, the question and the answer
+encrypted with AES-256-GCM under a key that exists only in the backend's
+environment. In the clear: when, which chunks were retrieved and cited, the
+model, grounded or refused, the confidence, the time taken. The client
+address is kept only as a keyed hash. Questions are deleted after
+`config.qa_log_retention_days` (365), daily at 03:30.
+
+```bash
+openssl rand -base64 32        # once; keep it in a password manager, not in the repo
+read -rs APP_PII_KEY && export APP_PII_KEY   # also for docker compose (backend env)
+```
+
+Without `APP_PII_KEY` the backend logs a warning and stores no question. Keep
+the key apart from the database backups: a backup and its key together are
+the questions in the clear, and a lost key makes the rows it wrote
+unreadable. To rotate, give the new key a new `APP_PII_KEY_ID` and move the
+old one to `APP_PII_OLD_KEYS` (`k1:base64`) until its rows age out.
+
+Only an active super-admin reads a question, one at a time, after writing why
+(10–1000 characters). The database checks the account and appends who, when
+and why to `pii_access` before it hands over the ciphertext
+(`reveal_question()`); the backend's role cannot read the encrypted columns
+any other way, and cannot change or delete `pii_access`. The admin site lists
+every reading (Үзсэн тэмдэглэл).
 
 ### Admin site
 
 One backend serves two separate sites: the citizen site (`/api/chat`, no
 login; not built yet) and the admin site in `web-admin/` (`/api/auth`,
-`/api/review`, staff accounts). Every other path is refused, including the
-old `review.html`, which the admin site replaces.
+`/api/review` for the two review roles, `/api/admin` for the super-admin).
+Every other path is refused, including the old `review.html`, which the admin
+site replaces. Each account lands on its own pages: reviewers on the desk,
+a super-admin on accounts (Бүртгэл, Бүртгэлийн түүх) and the question log
+(Асуултууд, Үзсэн тэмдэглэл).
 
 Locally, with db and redis up and the jar built (`cd backend && mvn -DskipTests clean package`):
 
@@ -164,6 +206,18 @@ proxy**, which is also why the backend's port is bound to 127.0.0.1. Sign-in
 changes the session id; every POST carries the CSRF token from
 `/api/auth/me`. The admin site is meant for the internal network or VPN only:
 the proxy should not expose it publicly.
+
+A session ends at its next request once its account is disabled, gets a new
+role or a new password (from another device, or reset by the super-admin).
+Sign-in is limited to 5 failures per name and address and 20 per address in
+15 minutes (429, `Retry-After`); past the limit the password is not checked.
+No limit locks an account for every address, or anyone could lock any
+reviewer out. Questions are limited per client address,
+`APP_CHAT_PER_MINUTE` (20): a mobile network puts many people behind one
+address. The counters are in redis (`traffic:rate:*`), shared by every
+instance; while redis is down each instance counts in memory. The address is
+`X-Forwarded-For` only from a private-range proxy
+(`server.forward-headers-strategy: native`).
 
 `npm run build` writes static files to `web-admin/dist/` for the proxy to
 serve; a deep link such as `/review/history` must fall back to `index.html`.
@@ -253,6 +307,7 @@ init.sql                  pgvector + pg_trgm schema, penalties, config, audit lo
 005_reviewers.sql         migration: review desk accounts (role qa / official)
 006_review_history.sql    migration: append-only review_event + review_history view
 007_app_role.sql          migration: traffic_app, the backend's login (reads + review decisions)
+008_admin.sql             migration: super-admin, account_event, encrypted qa_log, pii_access, reveal_question()
 docker-compose.yml        db, redis, tei, reranker (profile), llm (profile), backend (profile)
 
 fetch_legalinfo.py        legalinfo.mn -> corpus.jsonl  (LAWS table lives here)
@@ -289,14 +344,23 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     tools/ProcedureTools      getDeadlines, getProcedure
     review/ReviewController   /api/review/{queue,progress,decide,undo,history}
     auth/SecurityConfig       who may call what; anything not listed is refused
-    auth/AuthController       /api/auth/{me,login,logout}: staff session sign-in
+    auth/AuthController       /api/auth/{me,login,logout,password}: staff session sign-in
+    auth/LoginThrottle        sign-in failures per name and address
+    auth/StaleSessionFilter   ends a session whose account changed since sign-in
+    admin/AccountController   /api/admin/accounts: the desk's accounts and their history
+    qalog/QaLogWriter         one encrypted qa_log row per answer
+    qalog/QaLogController     /api/admin/questions: the log, reveal with a reason, readings
+    pii/PiiCipher, PiiKeys    AES-256-GCM, keys from APP_PII_KEY
+    web/RateLimitFilter       questions per client address
     web/OpenApiConfig         makes api/openapi.json say what the JSON holds
+    */*Repository             every SQL statement, one class per package
   src/main/resources/application.yml       app.review.gate / app.branding.official switches
   src/main/resources/application-local.yml port 8088, plain-http cookie, API docs on
 
 api/openapi.json          the API as the sites see it; written by OpenApiSpecTest
 web-admin/                admin site (React + TypeScript + Vite + Tailwind):
-                          sign-in, the review desk, the decision history
+                          sign-in, the review desk, the decision history,
+                          the super-admin's accounts and question log
 ```
 
 There is no `.env.example` and no hosted-model fallback: decision 1 forbids
@@ -328,7 +392,10 @@ reviewer's afternoon.
 the login switches with `SET SESSION AUTHORIZATION`, so it has to be a
 superuser, as the compose `traffic` is. A read the backend needs and 007 does
 not grant fails there, not in production. `AppRoleDbTest` checks the desk
-within the role's grants and everything it must be refused.
+within the role's grants and everything it must be refused, the accounts and
+the question log included. `AdminDbTest` runs the super-admin's side the same
+way: account changes and their record, a question written encrypted, refused
+without a reason or to a reviewer, then read with one and the reading listed.
 
 `ChatFlowDbTest` drives the whole path — Spring AI's OpenAI client, real tool
 calls against the database, the ledger, validation, both endpoints — with a
@@ -336,11 +403,14 @@ scripted stand-in for the model server, so it needs no GPU.
 `GenerationProbeTest` replays the final turn against a real model server
 (`IT_LLM_URL`) and reports parse rate, validator verdict and script mix.
 
-Still to write: `ScriptGuard` (reject code-switched answers), PII redaction,
-the `qa_log` writer, and `web/`. Until the `qa_log` writer exists nothing is
-stored, and the review queue's "most asked first" ordering has no data.
+Still to write: `ScriptGuard` (reject code-switched answers) and the citizen
+site (a top-level `web/`, not the backend package of that name).
+Questions are stored encrypted rather than redacted ("Question log"). The
+review queue's "most asked first" ordering counts `cited_ids` in `qa_log`, so
+it has data only once citizens ask.
 
-`web/` does not exist. Consume `POST /api/chat` with `{"text": "..."}`, which
+The citizen site does not exist yet. Consume `POST /api/chat` with
+`{"text": "..."}`, which
 returns `AnswerContract` — render `citations[]` as cards linking to
 legalinfo.mn, `penalty` as a separate block headed «Тооцоолсон хэмжээ» (with
 licence deprivation and the detention alternative when present), and
@@ -881,12 +951,41 @@ the penalty parser.
     guard or the late-history guard fails it. tei, reranker, llm and the
     backend are now published on 127.0.0.1 only, as db and redis are.
 
+14. **Accounts were made in psql, and anyone with the role could stay signed
+    in after being removed.** `008_admin.sql` adds the `superadmin` role, who
+    manages the desk's accounts from the admin site: create, rename, change
+    role, reset a password, disable, enable (no delete). Every change goes
+    into the append-only `account_event` with the account that made it; the
+    backend has to name it (`changed_by`), and a trigger refuses what the
+    backend's role may not do whatever the backend sends: create or change a
+    super-admin, change another account unless a super-admin, change anything
+    of one's own but the password. Each person changes their own password (at
+    least 12 characters). A disabled account, a new role or a new password
+    ends that account's sessions at their next request. Sign-in failures are
+    limited per name and address. Every SQL statement is now in a
+    `*Repository` class, the backend's own and these alike.
+15. **`qa_log` was never written, and stored the question in the clear.** It
+    is now written for every answer, with the question and the answer
+    encrypted (AES-256-GCM, `APP_PII_KEY`), the client address as a keyed
+    hash, and kept 365 days. The backend's role cannot read the encrypted
+    columns; `reveal_question()` hands them to an active super-admin only,
+    after appending who, when and why to the append-only `pii_access`. The
+    admin site shows the log, opens one question after a reason, and lists
+    every reading. Questions per client address are limited. Checked:
+    `AdminDbTest` and `AppRoleDbTest` against the real schema as
+    `traffic_app`; `ChatFlowDbTest` writes rows through the whole chat path
+    and decrypts them; `SecurityTest` (17 tests) adds the super-admin's and
+    the reviewers' access, both limits and the session ending; `PiiCipherTest`
+    shows a value bound to its column and refused when altered; the admin
+    site's Vitest suite adds 9 scenarios. An E2E run against the jar, with a
+    row encrypted by a separate Node implementation, read back through the
+    site.
+
 Not fixed yet: `searchLaw` still cuts each chunk at 1,200 characters and cites
 a sub-chunk by its first part; the owner login still defaults to the
 password `traffic` (set `DB_PASSWORD`); containers started from an older
 compose file keep their old port bindings until recreated; staff sign-in has
-no rate limit or second factor yet; `ScriptGuard`, PII redaction and `qa_log`
-are unwritten.
+no second factor; the citizen site and `ScriptGuard` are unwritten.
 
 ## Version notes
 
