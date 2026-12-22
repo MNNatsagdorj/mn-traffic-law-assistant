@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+/* The design tokens of the citizen-site sample (assistant_ui.html), as
+   semantic colours that switch with the theme, so components name a role
+   (bg-card, text-muted) and never a light/dark pair. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --c-page: #ECECE8;
+  --c-surface: #F7F7F5;
+  --c-card: #FFFFFF;
+  --c-elevated: #F7F7F5;
+  --c-line: #E5E5E0;
+  --c-ink: #14181F;
+  --c-muted: #64748B;
+  --c-primary: #0B2545;      /* filled buttons */
+  --c-accent: #0B2545;       /* active tab, links, focus */
+  --c-approve: #15803D;
+  --c-reject: #B91C1C;
+  --c-qa: #B45309;
+  --c-mark: rgba(11, 37, 69, 0.08);
+  --c-warn-bg: #FBEAEA;
+}
+
+.dark {
+  color-scheme: dark;
+  --c-page: #060A12;
+  --c-surface: #0B1220;
+  --c-card: #131C2E;
+  --c-elevated: #1A263D;
+  --c-line: #233049;
+  --c-ink: #F1F5F9;
+  --c-muted: #94A3B8;
+  --c-primary: #2B5A9E;
+  --c-accent: #60A5FA;
+  --c-approve: #4ADE80;
+  --c-reject: #F87171;
+  --c-qa: #FBBF24;
+  --c-mark: rgba(96, 165, 250, 0.16);
+  --c-warn-bg: rgba(248, 113, 113, 0.10);
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", "Noto Sans", -apple-system, "Segoe UI", sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-card: var(--c-card);
+  --color-elevated: var(--c-elevated);
+  --color-line: var(--c-line);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-primary: var(--c-primary);
+  --color-accent: var(--c-accent);
+  --color-approve: var(--c-approve);
+  --color-reject: var(--c-reject);
+  --color-qa: var(--c-qa);
+  --color-mark: var(--c-mark);
+  --color-warn-bg: var(--c-warn-bg);
+  --radius-card: 14px;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
