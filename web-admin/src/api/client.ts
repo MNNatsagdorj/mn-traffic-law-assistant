@@ -2,7 +2,7 @@
 // own API description (api/openapi.json → schema.d.ts, `npm run gen:api`), so
 // a changed record there is a type error here.
 //
-// Every failure throws ApiError with a message for the reviewer, in
+// Every failure throws ApiError with a message for the reader, in
 // Mongolian: the server's own message when it sent one.
 import type { components } from './schema';
 
@@ -11,8 +11,15 @@ export type Me = Schemas['Me'];
 export type QueueRow = Schemas['QueueRow'];
 export type Progress = Schemas['Progress'];
 export type HistoryEvent = Schemas['HistoryEvent'];
+export type Account = Schemas['Account'];
+export type AccountEvent = Schemas['AccountEvent'];
+export type QuestionRow = Schemas['QuestionRow'];
+export type Access = Schemas['Access'];
+export type Revealed = Schemas['Revealed'];
+export type AnswerContract = Schemas['AnswerContract'];
 export type Kind = 'penalty' | 'deadline';
 export type Action = 'qa_pass' | 'approve' | 'reject';
+export type DeskRole = 'qa' | 'official';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -37,12 +44,12 @@ export function onSignedOut(listener: (() => void) | null) {
 
 type Body = Record<string, unknown>;
 
-async function request<T>(path: string, body?: Body, retried = false): Promise<T> {
-  const post = body !== undefined;
-  if (post && !csrf) await me();
-  const init: RequestInit = post
+async function request<T>(path: string, body?: Body, method?: 'POST' | 'PATCH', retried = false): Promise<T> {
+  const write = body !== undefined;
+  if (write && !csrf) await me();
+  const init: RequestInit = write
     ? {
-        method: 'POST',
+        method: method ?? 'POST',
         headers: { 'Content-Type': 'application/json', [csrf!.header]: csrf!.token },
         body: JSON.stringify(body),
       }
@@ -64,9 +71,9 @@ async function request<T>(path: string, body?: Body, retried = false): Promise<T
   // A 403 without our message is the CSRF check (the token went stale with
   // its session): read a fresh one and try once more. A 403 with a message
   // is a role refusal, which a retry would not change.
-  if (r.status === 403 && !message && post && !retried) {
+  if (r.status === 403 && !message && write && !retried) {
     await me();
-    return request<T>(path, body, true);
+    return request<T>(path, body, method, true);
   }
   throw new ApiError(message ?? `Алдаа гарлаа (HTTP ${r.status}).`, r.status);
 }
@@ -78,6 +85,8 @@ function query(params: Record<string, string | number | boolean | null | undefin
   }
   return q.toString();
 }
+
+const seg = (s: string) => encodeURIComponent(s);
 
 // ---------------------------------------------------------------- auth
 
@@ -99,6 +108,11 @@ export async function logout(): Promise<Me> {
     csrf = null;
   }
   return me();
+}
+
+/** One's own password; this session stays signed in, the account's others end. */
+export function changePassword(current: string, next: string) {
+  return request<void>('/api/auth/password', { current, next });
 }
 
 // ---------------------------------------------------------------- review
@@ -125,6 +139,47 @@ export function history(p: { kind: Kind | ''; mine: boolean; before?: number; li
 
 export function provisionHistory(kind: string, rowId: number) {
   return request<HistoryEvent[]>('/api/review/history/provision?' + query({ kind, rowId }));
+}
+
+// ---------------------------------------------------------------- super-admin: accounts
+
+export function accounts() {
+  return request<Account[]>('/api/admin/accounts');
+}
+
+export function createAccount(a: { username: string; displayName: string; role: DeskRole; password: string }) {
+  return request<Account>('/api/admin/accounts', a);
+}
+
+export function changeAccount(username: string, change: { displayName?: string; role?: DeskRole }) {
+  return request<Account>('/api/admin/accounts/' + seg(username), change, 'PATCH');
+}
+
+export function resetPassword(username: string, password: string) {
+  return request<void>(`/api/admin/accounts/${seg(username)}/password`, { password });
+}
+
+export function setDisabled(username: string, disabled: boolean) {
+  return request<Account>(`/api/admin/accounts/${seg(username)}/${disabled ? 'disable' : 'enable'}`, {});
+}
+
+export function accountEvents(p: { username?: string; before?: number; limit: number }) {
+  return request<AccountEvent[]>('/api/admin/accounts/events?' + query(p));
+}
+
+// ---------------------------------------------------------------- super-admin: questions
+
+export function questions(p: { before?: number; ungroundedOnly: boolean; limit: number }) {
+  return request<QuestionRow[]>('/api/admin/questions?' + query(p));
+}
+
+/** Recorded by the server (who, when, why) before the question is sent. */
+export function revealQuestion(id: number, reason: string) {
+  return request<Revealed>(`/api/admin/questions/${id}/reveal`, { reason });
+}
+
+export function accessLog(p: { before?: number; limit: number }) {
+  return request<Access[]>('/api/admin/questions/access?' + query(p));
 }
 
 export function messageOf(e: unknown): string {

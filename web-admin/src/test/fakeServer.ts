@@ -1,7 +1,7 @@
 // A stand-in for the backend, at the fetch() level: the session, its CSRF
 // token (rotated at sign-in, sign-out and expiry, refused when stale, as
 // Spring Security does), the review endpoints and their history.
-import type { HistoryEvent, QueueRow } from '../api/client';
+import type { Access, Account, AccountEvent, HistoryEvent, QueueRow, QuestionRow } from '../api/client';
 
 export const ROWS: QueueRow[] = [
   { kind: 'penalty', rowId: 1, lawId: 'zorchil', lawName: 'Зөрчлийн тухай', article: '14.7', part: '5.3',
@@ -61,6 +61,8 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
     signedIn: false,
     csrf: 'tok-anon',
     decided: new Set<number>(),
+    /** the super-admin's data: accounts, their history, questions, readings */
+    admin: adminData(),
     calls: [] as Call[],
     /** replies for the next review POSTs, before any other check */
     replies: [] as Reply[],
@@ -88,7 +90,7 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
           username: s.signedIn ? account.username : null,
           displayName: s.signedIn ? account.displayName : null,
           role: s.signedIn ? account.role : null,
-          stage: s.signedIn ? (account.role === 'official' ? 'legal' : 'qa') : null,
+          stage: s.signedIn && account.role !== 'superadmin' ? (account.role === 'official' ? 'legal' : 'qa') : null,
           csrfHeader: 'X-CSRF-TOKEN',
           csrfToken: s.csrf,
         });
@@ -100,7 +102,7 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
         return json(r.status, r.body);
       }
       // CsrfFilter runs before the authorization check.
-      if (method === 'POST' && headers['X-CSRF-TOKEN'] !== s.csrf) return json(403, { status: 403, error: 'Forbidden' });
+      if (method !== 'GET' && headers['X-CSRF-TOKEN'] !== s.csrf) return json(403, { status: 403, error: 'Forbidden' });
       if (path === '/api/auth/login') {
         if (body?.username !== account.username || body?.password !== account.password) {
           return json(401, { message: 'Нэвтрэх нэр эсвэл нууц үг буруу байна.' });
@@ -115,6 +117,18 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
         return json(204);
       }
       if (review && !s.signedIn) return json(401);
+      if (path === '/api/auth/password') {
+        if (!s.signedIn) return json(401);
+        if (body?.current !== account.password) return json(400, { message: 'Одоогийн нууц үг буруу байна.' });
+        if (String(body?.next ?? '').length < 12) return json(400, { message: 'Нууц үг дор хаяж 12 тэмдэгт байна.' });
+        account.password = String(body?.next);
+        return json(204);
+      }
+      if (path.startsWith('/api/admin/')) {
+        if (!s.signedIn) return json(401);
+        if (account.role !== 'superadmin') return json(403);
+        return admin(path, method, body, json);
+      }
 
       const q = new URLSearchParams(path.split('?')[1] ?? '');
       if (path.startsWith('/api/review/queue')) {
@@ -154,5 +168,91 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
       return json(404);
     },
   };
+  type Json = (status: number, data?: unknown) => Response;
+
+  function admin(path: string, method: string, body: Record<string, unknown> | null, json: Json): Response {
+    const a = s.admin;
+    const q = new URLSearchParams(path.split('?')[1] ?? '');
+    const route = path.split('?')[0];
+    const log = (username: string, event: string, detail: Record<string, string> = {}) =>
+      a.events.unshift({ id: a.events.length + 1, at: '2026-12-22T08:00:00.000+00:00', username, event, source: 'admin',
+                         actor: account.username, actorName: account.displayName, detail });
+    const find = (u: string) => a.accounts.find(x => x.username === decodeURIComponent(u));
+
+    if (route === '/api/admin/accounts' && method === 'GET') return json(200, a.accounts);
+    if (route === '/api/admin/accounts' && method === 'POST') {
+      if (find(String(body?.username))) return json(409, { message: 'Энэ нэвтрэх нэр бүртгэлтэй байна.' });
+      const created: Account = { username: String(body?.username), displayName: String(body?.displayName),
+                                 role: String(body?.role), createdAt: '2026-12-22T08:00:00.000+00:00', disabledAt: null };
+      a.accounts.push(created);
+      log(created.username!, 'created', { role: created.role!, display_name: created.displayName! });
+      return json(201, created);
+    }
+    if (route === '/api/admin/accounts/events') {
+      const before = Number(q.get('before') ?? Infinity);
+      return json(200, a.events.filter(e => e.id < before && (!q.get('username') || e.username === q.get('username')))
+                                .slice(0, Number(q.get('limit'))));
+    }
+    const m = route.match(/^\/api\/admin\/accounts\/([^/]+)(?:\/(password|disable|enable))?$/);
+    if (m) {
+      const target = find(m[1]);
+      if (!target) return json(404, { message: 'Ийм бүртгэл олдсонгүй.' });
+      if (!m[2] && method === 'PATCH') {
+        if (body?.displayName) { log(target.username!, 'renamed'); target.displayName = String(body.displayName); }
+        if (body?.role) { log(target.username!, 'role_changed'); target.role = String(body.role); }
+        return json(200, target);
+      }
+      if (m[2] === 'password') { log(target.username!, 'password_changed'); return json(204); }
+      if (m[2] === 'disable') { target.disabledAt = '2026-12-22T08:00:00.000+00:00'; log(target.username!, 'disabled'); }
+      if (m[2] === 'enable') { target.disabledAt = null; log(target.username!, 'enabled'); }
+      return json(200, target);
+    }
+    if (route === '/api/admin/questions' && method === 'GET') {
+      return json(200, a.questions.filter(x => !q.get('ungroundedOnly') || !x.grounded));
+    }
+    if (route === '/api/admin/questions/access') return json(200, a.access);
+    const r = route.match(/^\/api\/admin\/questions\/(\d+)\/reveal$/);
+    if (r && method === 'POST') {
+      const id = Number(r[1]);
+      const reason = String(body?.reason ?? '').trim();
+      if (reason.length < 10) return json(400, { message: 'Үзэх шалтгаанаа 10–1000 тэмдэгтээр бичнэ үү.' });
+      const access: Access = { id: a.access.length + 1, at: '2026-12-22T08:00:00.000+00:00', actor: account.username,
+                               actorName: account.displayName, qaLogId: id, reason };
+      a.access.unshift(access);
+      return json(200, { id, question: QUESTIONS_TEXT[id], accessId: access.id, answer: {
+        situationSummary: 'Согтуугаар жолоодсон.', immediateSteps: ['Зогсоо.'], options: [], penalty: null, deadlines: [],
+        citations: [{ chunkId: 'zorchil:14.7', lawId: 'zorchil', article: '14.7', quote: '', whyRelevant: 'Согтуу' }],
+        confidence: 'MEDIUM', escalation: null, disclaimer: '' } });
+    }
+    return json(404);
+  }
+
   return s;
+}
+
+export const QUESTIONS_TEXT: Record<number, string> = {
+  12: 'УБА-1234 дугаартай машин мөргөсөн, торгууль хэд вэ?',
+  11: 'Хурд хэтрүүлбэл?',
+};
+
+function adminData() {
+  const account = (username: string, displayName: string, role: string, disabledAt: string | null = null): Account =>
+    ({ username, displayName, role, createdAt: '2026-12-01T00:00:00.000+00:00', disabledAt });
+  const question = (id: number, grounded: boolean): QuestionRow => ({
+    id, askedAt: '2026-12-22T07:00:00.000+00:00', model: 'Qwen3-4B', grounded, refused: !grounded,
+    confidence: grounded ? 'MEDIUM' : 'INSUFFICIENT', latencyMs: 8400, retrievedIds: ['zorchil:14.7'],
+    citedIds: grounded ? ['zorchil:14.7'] : [], feedback: null, keyId: 'k1', reads: 0,
+  });
+  return {
+    accounts: [
+      account('boldoo', 'Болдбаатар', 'superadmin'),
+      account('sa2', 'Сараа', 'superadmin'),
+      account('bat', 'Бат', 'official'),
+      account('dev1', 'Хөгжүүлэгч', 'qa'),
+      account('old', 'Хуучин', 'qa', '2026-12-10T00:00:00.000+00:00'),
+    ],
+    events: [] as AccountEvent[],
+    questions: [question(12, true), question(11, false)],
+    access: [] as Access[],
+  };
 }

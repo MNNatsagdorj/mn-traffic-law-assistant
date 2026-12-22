@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router';
 import { messageOf } from '../api/client';
 import { Brand } from '../ui/Brand';
 import { ThemeToggle } from '../ui/ThemeToggle';
+import { homeOf } from '../lib/roles';
 import { useAuth } from './AuthProvider';
 
 export function LoginPage() {
@@ -15,7 +16,7 @@ export function LoginPage() {
 
   if (me?.authenticated) {
     const from = (location.state as { from?: string } | null)?.from;
-    return <Navigate to={from && from !== '/login' ? from : '/review'} replace />;
+    return <Navigate to={from && from !== '/login' ? from : homeOf(me)} replace />;
   }
 
   const submit = async (e: FormEvent) => {

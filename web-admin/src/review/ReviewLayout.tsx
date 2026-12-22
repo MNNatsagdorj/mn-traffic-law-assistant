@@ -1,13 +1,13 @@
 import { NavLink, Outlet } from 'react-router';
 import type { Kind, Progress } from '../api/client';
 import { stageLabel, useAuth } from '../auth/AuthProvider';
+import { AccountMenu } from '../ui/AccountMenu';
 import { Brand } from '../ui/Brand';
-import { ThemeToggle } from '../ui/ThemeToggle';
 import { useReview } from './ReviewContext';
 
 /** Header, tabs and the type filter around the desk and the history list. */
 export function ReviewLayout() {
-  const { me, signOut } = useAuth();
+  const { me } = useAuth();
   const { kind, setKind } = useReview();
 
   return (
@@ -17,15 +17,7 @@ export function ReviewLayout() {
           <Brand subtitle="Хянан баталгаажуулах" />
           <div className="flex items-center gap-2.5 shrink-0">
             <Counts />
-            <span className="hidden md:flex flex-col items-end leading-tight">
-              <span className="text-[13px] font-medium" data-testid="who">{me?.displayName} ({me?.username})</span>
-              <span className="text-[11px] text-muted" data-testid="stage">{stageLabel(me?.stage ?? null)}</span>
-            </span>
-            <ThemeToggle />
-            <button type="button" onClick={() => void signOut()}
-                    className="h-8 px-2.5 rounded-lg border border-line text-[12px] font-medium hover:bg-elevated">
-              Гарах
-            </button>
+            <AccountMenu subtitle={stageLabel(me?.stage ?? null)} />
           </div>
         </div>
         <nav aria-label="Үндсэн цэс" className="flex items-center gap-6 px-4 sm:px-6 border-t border-line/70">
