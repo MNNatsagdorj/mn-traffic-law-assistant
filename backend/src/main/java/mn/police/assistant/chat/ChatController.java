@@ -1,5 +1,6 @@
 package mn.police.assistant.chat;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,8 +22,11 @@ import java.util.Map;
  *
  * <p>Both are POST so the question never lands in a URL, an access log or a
  * proxy cache: people describe accidents with plate and register numbers.
- * Not written yet: PII redaction and the qa_log writer (README, "Backend
- * status"). Until then nothing here stores or logs the question.
+ * The question and the answer are stored only encrypted, in qa_log
+ * (QaLogWriter, 008_admin.sql), and the client address only as a keyed hash;
+ * nothing here writes the question to the application log.
+ *
+ * <p>Questions per client address are limited (RateLimitFilter, 429).
  */
 @RestController
 @RequestMapping("/api/chat")
@@ -35,14 +39,14 @@ public class ChatController {
     public ChatController(ChatService chat) { this.chat = chat; }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    public AnswerContract ask(@RequestBody Question q) {
-        return chat.answer(text(q));
+    public AnswerContract ask(@RequestBody Question q, HttpServletRequest request) {
+        return chat.answer(text(q), request.getRemoteAddr(), null);
     }
 
     @PostMapping(path = "/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
                  produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<Object>> stream(@RequestBody Question q) {
-        return chat.events(text(q))
+    public Flux<ServerSentEvent<Object>> stream(@RequestBody Question q, HttpServletRequest request) {
+        return chat.events(text(q), request.getRemoteAddr())
                 .map(e -> ServerSentEvent.<Object>builder(
                                 "answer".equals(e.type()) ? e.answer() : Map.of("step", e.step()))
                         .event(e.type())

@@ -33,8 +33,28 @@ app:
     # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
     # roughly doubles latency; ChatService strips a <think> block either way.
     disable-thinking: true
+  pii:
+    # Citizens' questions and answers are stored encrypted with this key
+    # (qa_log, 008_admin.sql). 32 random bytes, base64:
+    #   openssl rand -base64 32
+    # Unset: nothing is logged and nothing can be read. Lost: the rows it
+    # wrote are unreadable. Keep it out of the repository and the DB backups.
+    key: ${APP_PII_KEY:}
+    key-id: ${APP_PII_KEY_ID:k1}
+    # Earlier keys, to read rows written before a rotation: id:base64,id:base64
+    old-keys: ${APP_PII_OLD_KEYS:}
+  qa-log:
+    # Daily delete of questions older than config qa_log_retention_days (365).
+    purge-cron: "0 30 3 * * *"
+  rate-limit:
+    # Questions per client address and minute (429 above). A mobile network
+    # puts many people behind one address: this is for a shared address.
+    chat-per-minute: ${APP_CHAT_PER_MINUTE:20}
 
 server:
+  # Client addresses (rate limits, the question log's client hash) come from
+  # X-Forwarded-For when the connection is from a private-range proxy.
+  forward-headers-strategy: native
   servlet:
     session:
       cookie:

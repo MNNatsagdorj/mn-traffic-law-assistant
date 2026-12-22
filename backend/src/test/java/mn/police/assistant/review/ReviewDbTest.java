@@ -209,7 +209,7 @@ class ReviewDbTest {
         var account = new SecurityConfig().reviewers(new ReviewerRepository(jdbc)).loadUserByUsername("  T_Off ");
         assertThat(account.getAuthorities()).extracting(Object::toString).containsExactly("ROLE_OFFICIAL");
         var signedIn = UsernamePasswordAuthenticationToken.authenticated(account, null, account.getAuthorities());
-        AuthController.Me me = new AuthController(null, null, null)
+        AuthController.Me me = new AuthController(null, null, null, null, null, null, null)
                 .me(signedIn, new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "tok"));
         assertThat(me).isEqualTo(new AuthController.Me(true, "t_off", "Name t_off", "official", "legal",
                 "X-CSRF-TOKEN", "tok"));

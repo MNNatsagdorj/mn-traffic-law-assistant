@@ -65,7 +65,8 @@ class AppRoleDbTest {
                 """).param("l", LAW).update();
         p1 = penalty("1");
         p2 = penalty("2");
-        for (String[] r : new String[][]{{"t_dev", "qa"}, {"t_off", "official"}}) {
+        for (String[] r : new String[][]{{"t_dev", "qa"}, {"t_off", "official"},
+                {"t_sa", "superadmin"}, {"t_sa2", "superadmin"}}) {
             jdbc.sql("INSERT INTO reviewer (username, display_name, role, password_hash) VALUES (:u, :n, :r, '$2a$10$x')")
                     .param("u", r[0]).param("n", "Name " + r[0]).param("r", r[1]).update();
         }
@@ -144,10 +145,40 @@ class AppRoleDbTest {
         refused.put("DROP TRIGGER penalty_review_event ON penalty", "must be owner");
         refused.put("CREATE OR REPLACE FUNCTION log_review_event() RETURNS trigger LANGUAGE plpgsql "
                 + "AS $$ BEGIN RETURN NEW; END $$", "permission denied for schema public");  // checked before ownership
-        // the desk's accounts, and becoming the owner
+        // the accounts (008): only under a named account, within what that account may do
         refused.put("INSERT INTO reviewer (username, display_name, role, password_hash) "
-                + "VALUES ('t_x', 'x', 'official', '$2a$10$x')", "permission denied for table reviewer");
-        refused.put("UPDATE reviewer SET role = 'official' WHERE username = 't_dev'", "permission denied for table reviewer");
+                + "VALUES ('t_x', 'x', 'official', '$2a$10$x')", "must name the account making the change");
+        refused.put("UPDATE reviewer SET role = 'official' WHERE username = 't_dev'", "must name the account making the change");
+        refused.put("UPDATE reviewer SET display_name = 'x', changed_by = 't_dev' WHERE username = 't_off'",
+                "may not change other accounts");
+        refused.put("UPDATE reviewer SET role = 'official', changed_by = 't_dev' WHERE username = 't_dev'",
+                "may change only its own password");
+        refused.put("UPDATE reviewer SET role = 'superadmin', changed_by = 't_sa' WHERE username = 't_dev'",
+                "made by the owner in psql");
+        refused.put("INSERT INTO reviewer (username, display_name, role, password_hash, changed_by) "
+                + "VALUES ('t_x', 'x', 'superadmin', '$2a$10$x', 't_sa')", "made by the owner in psql");
+        refused.put("UPDATE reviewer SET disabled_at = now(), changed_by = 't_sa' WHERE username = 't_sa2'",
+                "changed by the owner in psql");
+        refused.put("DELETE FROM reviewer WHERE username = 't_dev'", "permission denied for table reviewer");
+        refused.put("UPDATE reviewer SET username = 't_y'", "permission denied for table reviewer");
+        refused.put("UPDATE reviewer SET created_at = now()", "permission denied for table reviewer");
+        // their record, and the record of who read which question
+        refused.put("INSERT INTO account_event (username, event, source, actor) VALUES ('t_dev', 'created', 'admin', 't_sa')",
+                "permission denied for table account_event");
+        refused.put("UPDATE account_event SET actor = 'x'", "permission denied for table account_event");
+        refused.put("DELETE FROM account_event", "permission denied for table account_event");
+        refused.put("INSERT INTO pii_access (actor, qa_log_id, reason) VALUES ('t_sa', 1, 'no reason at all')",
+                "permission denied for table pii_access");
+        refused.put("UPDATE pii_access SET reason = 'x'", "permission denied for table pii_access");
+        refused.put("DELETE FROM pii_access", "permission denied for table pii_access");
+        // the questions: written, never read back in the clear but through reveal_question()
+        refused.put("SELECT question_enc FROM qa_log", "permission denied for table qa_log");
+        refused.put("SELECT answer_enc FROM qa_log", "permission denied for table qa_log");
+        refused.put("SELECT client_hash FROM qa_log", "permission denied for table qa_log");
+        refused.put("UPDATE qa_log SET grounded = true", "permission denied for table qa_log");
+        refused.put("DELETE FROM qa_log", "permission denied for table qa_log");
+        refused.put("SELECT * FROM reveal_question('t_dev', 1, 'checking a complaint')", "is not an active super-admin");
+        // becoming the owner
         refused.put("SET ROLE traffic", "permission denied to set role");
         // the schema
         refused.put("CREATE TABLE t_role_x (i int)", "permission denied for schema public");

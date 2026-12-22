@@ -87,11 +87,13 @@ services:
           devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
 
   # Spring Boot backend (backend/Dockerfile). Needs db loaded (init.sql +
-  # 002–007 + embed_load.py), tei, and an OpenAI-compatible model server:
+  # 002–008 + embed_load.py), tei, and an OpenAI-compatible model server:
   #   docker compose --profile app up -d backend
   # It logs in as traffic_app, not as the owner (007_app_role.sql), with
   # APP_DB_PASSWORD: the password given with \password traffic_app. Left
   # empty, the backend starts but every query fails to log in.
+  # APP_PII_KEY encrypts the question log (008_admin.sql; README, "Question
+  # log"). Left empty, no question is stored.
   backend:
     build: ./backend
     depends_on:
@@ -106,6 +108,10 @@ services:
       APP_RERANK_BASE_URL: http://reranker:80
       SPRING_AI_OPENAI_BASE_URL: ${LLM_BASE_URL:-http://llm:8000}
       SPRING_AI_OPENAI_API_KEY: ${LLM_API_KEY:-not-needed}
+      APP_PII_KEY: ${APP_PII_KEY:-}
+      APP_PII_KEY_ID: ${APP_PII_KEY_ID:-k1}
+      APP_PII_OLD_KEYS: ${APP_PII_OLD_KEYS:-}
+      APP_CHAT_PER_MINUTE: ${APP_CHAT_PER_MINUTE:-20}
     # Loopback only: the two sites reach the API through a reverse proxy on
     # this host that serves them and /api from one origin over HTTPS (the
     # session cookie is Secure and SameSite=Strict; README, "Admin site").

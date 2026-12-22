@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import mn.police.assistant.chat.AnswerContract.Confidence;
+import mn.police.assistant.pii.PiiCipher;
 import mn.police.assistant.retrieval.EmbeddingClient;
 import mn.police.assistant.tools.LawTools;
 import org.junit.jupiter.api.AfterAll;
@@ -19,6 +20,8 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -63,6 +66,16 @@ class ChatFlowDbTest {
         r.add("spring.datasource.hikari.connection-init-sql", () -> "SET SESSION AUTHORIZATION traffic_app");
         r.add("spring.ai.openai.base-url", () -> "http://127.0.0.1:" + llm.getAddress().getPort());
         r.add("app.review.gate", () -> "false");
+        r.add("app.pii.key", () -> LOG_KEY);
+        r.add("app.pii.key-id", () -> LOG_KEY_ID);
+    }
+
+    /** The question log's key for this class; its rows are deleted after it. */
+    static final String LOG_KEY = java.util.Base64.getEncoder().encodeToString("chat-flow-db-test key, 32 bytes!".getBytes());
+    static final String LOG_KEY_ID = "t_chatflow";
+    static JdbcClient owner() {
+        return JdbcClient.create(new DriverManagerDataSource(System.getenv("IT_DB_URL"),
+                System.getenv().getOrDefault("IT_DB_USER", "traffic"), System.getenv().getOrDefault("IT_DB_PASSWORD", "traffic")));
     }
 
     @MockitoBean
@@ -174,6 +187,56 @@ class ChatFlowDbTest {
 
         var empty = http.postForEntity("/api/chat", new HttpEntity<>(Map.of("text", " "), headers), String.class);
         assertThat(empty.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    /** Rows this class's key wrote, read as the owner: the backend's role cannot read them back. */
+    static List<Map<String, Object>> logged() {
+        return owner().sql("SELECT * FROM qa_log WHERE key_id = :k ORDER BY id").param("k", LOG_KEY_ID)
+                .query().listOfRows();
+    }
+
+    @AfterAll
+    static void deleteLoggedQuestions() {
+        owner().sql("DELETE FROM qa_log WHERE key_id = :k").param("k", LOG_KEY_ID).update();
+    }
+
+    @Test
+    void everyAnswerIsLoggedEncryptedAndARefusalIsMarked() {
+        int before = logged().size();
+        String question = "УБА-1234 дугаартай машинаар согтуу жолоодсон";
+        http.postForEntity("/api/chat", new HttpEntity<>(Map.of("text", question), jsonHeaders()), Map.class);
+        distort = a -> {
+            ((ObjectNode) a.get("citations").get(0)).put("chunkId", "zorchil:14.8");
+            return a;
+        };
+        chat.answer("Согтуу жолоодсон");
+
+        List<Map<String, Object>> rows = logged();
+        assertThat(rows).hasSize(before + 2);
+        Map<String, Object> served = rows.get(rows.size() - 2), refused = rows.get(rows.size() - 1);
+        PiiCipher cipher = PiiCipher.fromBase64(LOG_KEY_ID, LOG_KEY);
+
+        assertThat(cipher.decrypt((byte[]) served.get("question_enc"), "qa_log.question")).isEqualTo(question);
+        assertThat(new String((byte[]) served.get("question_enc"), java.nio.charset.StandardCharsets.UTF_8))
+                .doesNotContain("УБА-1234");
+        assertThat(cipher.decrypt((byte[]) served.get("answer_enc"), "qa_log.answer")).contains("\"MEDIUM\"");
+        assertThat(served.get("grounded")).isEqualTo(true);
+        assertThat(served.get("refused")).isEqualTo(false);
+        assertThat(served.get("confidence")).isEqualTo("MEDIUM");
+        assertThat(served.get("client_hash")).as("over HTTP: a keyed hash of the address").isNotNull()
+                .isNotEqualTo("127.0.0.1");
+        assertThat(served.get("cited_ids").toString()).contains("zorchil:");
+
+        assertThat(refused.get("refused")).isEqualTo(true);
+        assertThat(refused.get("grounded")).isEqualTo(false);
+        assertThat(refused.get("confidence")).isEqualTo("INSUFFICIENT");
+        assertThat(refused.get("client_hash")).as("no address outside a request").isNull();
+    }
+
+    static HttpHeaders jsonHeaders() {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        return headers;
     }
 
     // ------------------------------------------------------------------ stub

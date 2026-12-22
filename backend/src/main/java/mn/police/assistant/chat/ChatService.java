@@ -1,5 +1,6 @@
 package mn.police.assistant.chat;
 
+import mn.police.assistant.qalog.QaLogWriter;
 import mn.police.assistant.tools.LawTools;
 import mn.police.assistant.tools.ProcedureTools;
 import org.slf4j.Logger;
@@ -87,14 +88,16 @@ public class ChatService {
 
     private final ChatClient client;
     private final LawTools lawTools;
+    private final QaLogWriter qaLog;
     private final BeanOutputConverter<AnswerContract> converter =
             new BeanOutputConverter<>(AnswerContract.class);
 
     public ChatService(ChatModel model, LawTools lawTools,
-                       ProcedureTools procedureTools,
+                       ProcedureTools procedureTools, QaLogWriter qaLog,
                        @Value("${app.branding.official:false}") boolean official,
                        @Value("${app.llm.disable-thinking:true}") boolean disableThinking) {
         this.lawTools = lawTools;
+        this.qaLog = qaLog;
         this.client = ChatClient.builder(model)
                 .defaultSystem(systemPrompt(official, lawTools.disclaimer(), disableThinking))
                 .defaultTools(lawTools, procedureTools)
@@ -110,7 +113,7 @@ public class ChatService {
     String formatInstructions() { return converter.getFormat(); }
 
     public AnswerContract answer(String question) {
-        return answer(question, null);
+        return answer(question, null, null);
     }
 
     /**
@@ -119,9 +122,10 @@ public class ChatService {
      * anything that does not trace to a tool result turns into a refusal.
      *
      * @throws ModelUnavailableException when the model server cannot be reached;
-     *         that is an outage, not "no legal basis found".
+     *         that is an outage, not "no legal basis found". Nothing is logged then.
      */
-    public AnswerContract answer(String question, Consumer<ToolLedger.Step> progress) {
+    public AnswerContract answer(String question, String clientAddress, Consumer<ToolLedger.Step> progress) {
+        long started = System.nanoTime();
         ToolLedger ledger = new ToolLedger(progress);
         String raw;
         try {
@@ -139,15 +143,21 @@ public class ChatService {
         ledger.step(ToolLedger.Step.CHECKING);
 
         AnswerValidator.Result r = AnswerValidator.validate(parse(raw), ledger);
+        AnswerContract served;
         if (!r.ok()) {
             // The reason is safe to log: it holds figures and chunk ids, never
             // the question.
             log.info("answer refused: {}", r.reason());
-            return insufficient();
+            served = insufficient();
+        } else {
+            // The disclaimer is fixed text chosen by configuration; the model
+            // does not get to paraphrase it.
+            served = r.answer().withDisclaimer(lawTools.disclaimer());
         }
-        // The disclaimer is fixed text chosen by configuration; the model does
-        // not get to paraphrase it.
-        return r.answer().withDisclaimer(lawTools.disclaimer());
+        // Encrypted (QaLogWriter); a failed write does not fail the answer.
+        qaLog.record(question, served, ledger.chunkIds(), !r.ok(),
+                (System.nanoTime() - started) / 1_000_000, clientAddress);
+        return served;
     }
 
     /**
@@ -157,9 +167,13 @@ public class ChatService {
      * and then withdrawn has still been read.
      */
     public Flux<ChatEvent> events(String question) {
+        return events(question, null);
+    }
+
+    public Flux<ChatEvent> events(String question, String clientAddress) {
         return Flux.<ChatEvent>create(sink -> {
             try {
-                AnswerContract a = answer(question,
+                AnswerContract a = answer(question, clientAddress,
                         step -> sink.next(ChatEvent.progress(step.mn)));
                 sink.next(ChatEvent.answer(a));
                 sink.complete();
