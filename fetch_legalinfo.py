@@ -53,6 +53,8 @@ LAWS = {
     "irgenii_heregt": ("/mn/detail?lawId=302",    "Иргэний хэрэг шүүхэд хянан шийдвэрлэх тухай"),
 }
 
+INLINE_TAGS = ["span", "a", "b", "strong", "i", "em", "u", "font", "small", "mark", "s", "strike"]
+
 AMENDMENT_TITLE = re.compile(r"НЭМЭЛТ,?\s*ӨӨРЧЛӨЛТ\s+ОРУУЛАХ", re.IGNORECASE)
 
 # Page chrome that survives tag stripping because it is plain link text inside
@@ -122,6 +124,11 @@ def extract_body(html: str):
     # superscript into the number and merge the adjacent text nodes.
     for sup in soup.find_all("sup"):
         sup.replace_with(sup.get_text(strip=True).translate(SUPERSCRIPT))
+    # Inline formatting must not break a line either: get_text("\n") puts a
+    # newline between every text node, so an amendment highlighted in a
+    # <span> split "эцэг, эх" into "эцэг\n, эх".
+    for tag in soup.find_all(INLINE_TAGS):
+        tag.unwrap()
     soup.smooth()
 
     # The law body is the largest text block on the page. Rather than guess at

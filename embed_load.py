@@ -5,6 +5,7 @@ and deadlines.
     docker compose up -d db tei
     python embed_load.py --corpus corpus.jsonl
     python embed_load.py --corpus corpus.jsonl --skip-embed   # re-parse only
+    python embed_load.py --corpus corpus.jsonl --embed-changed  # after a re-fetch
 
 Requires init.sql, 002_deadlines.sql, 003_review.sql and 004_sanctions.sql to
 have been applied. Run this offline. The Spring Boot app only ever reads.
@@ -133,6 +134,11 @@ def main():
     ap.add_argument("--embed-missing", action="store_true",
                     help="embed only chunks that have no vector in the DB yet "
                          "(after a splitter fix that changed a few chunk ids)")
+    ap.add_argument("--embed-changed", action="store_true",
+                    help="embed chunks that are new, have no vector, or whose heading "
+                         "or text differs from the DB (after a re-fetch). "
+                         "--embed-missing would keep the OLD vector of a chunk whose "
+                         "text changed under the same id")
     args = ap.parse_args()
 
     rows = [json.loads(l) for l in open(args.corpus, encoding="utf-8") if l.strip()]
@@ -140,12 +146,19 @@ def main():
 
     vectors = [None] * len(rows)
     todo = [] if args.skip_embed else list(range(len(rows)))
-    if args.embed_missing:
+    if args.embed_missing or args.embed_changed:
         with psycopg.connect(DSN) as conn:
-            have = {cid for (cid,) in conn.execute(
-                "SELECT chunk_id FROM chunk WHERE embedding IS NOT NULL")}
-        todo = [i for i in range(len(rows)) if rows[i]["chunk_id"] not in have]
-        print(f"{len(todo)} chunks without a vector")
+            have = {cid: (hp or "", txt) for (cid, hp, txt) in conn.execute(
+                "SELECT chunk_id, heading_path, text FROM chunk WHERE embedding IS NOT NULL")}
+        if args.embed_changed:
+            # What gets embedded is heading_path + text (below), so a change to
+            # either needs a new vector.
+            todo = [i for i, r in enumerate(rows)
+                    if (r.get("heading_path") or "", r["text"]) != have.get(r["chunk_id"])]
+            print(f"{len(todo)} chunks new or changed")
+        else:
+            todo = [i for i in range(len(rows)) if rows[i]["chunk_id"] not in have]
+            print(f"{len(todo)} chunks without a vector")
     if todo:
         # Embed heading_path + text together. The article number lives in the
         # heading and is often the only thing separating two similar provisions.
@@ -257,7 +270,7 @@ def main():
     print(f"loaded {len(rows)} chunks, {n_pen} penalty rows, {n_dl} deadline rows, "
           f"{n_kept} review decisions carried over"
           + (f", removed {n_stale} stale chunks" if n_stale else ""))
-    print("\nNEXT: the review desk (review.html / ReviewController). Do the developer "
+    print("\nNEXT: the review desk (web-admin; README, Admin site). Do the developer "
           "QA pass yourself — signed in with a 'qa' account (005_reviewers.sql) — "
           "before the official sits down; with "
           "app.review.gate=true nothing is served until they sign a row off. "

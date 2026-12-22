@@ -173,6 +173,40 @@ afterwards. Under Docker Desktop's default 8 GB VM, with other containers
 running, its default `--max-batch-tokens` is killed during warm-up (exit 137);
 `--max-batch-tokens 2048 --auto-truncate` loads.
 
+### Refreshing the corpus
+
+Do it before reviewers start, or every changed row needs review again.
+Fetch into a new file, compare, then load only what changed:
+
+```bash
+# Git Bash. The pipeline runs in containers on this PC: its host Python has
+# none of the packages, and Application Control blocks psycopg's native DLL.
+# Pages are cached in .cache/ for 7 days.
+MSYS_NO_PATHCONV=1 docker run --rm -v "D:\\workspaceLocal\\police_chatbot:/work" -w /work python:3.12-slim \
+  sh -c "pip install -q requests beautifulsoup4 lxml && python fetch_legalinfo.py --out corpus.new.jsonl"
+```
+
+Diff `corpus.new.jsonl` against `corpus.jsonl` (chunk ids added, removed,
+changed; check that 3.4 and 14.7 did not move unnoticed), replace
+`corpus.jsonl`, back the database up (`pg_dump -Fc`), and load with
+`embed_load.py --corpus corpus.jsonl --embed-changed`, which embeds only new
+or changed chunks. `--embed-missing` is not enough after a re-fetch: it keeps
+the old vector of a chunk whose text changed under the same id.
+
+On a Docker VM that cannot hold TEI, `tei_standin.py` serves the same
+`/embed` from TEI's own ONNX weights in about 1.5 GB, and its `check` mode
+compares its vectors with the stored ones before anything is written:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm --memory 3600m --network police_chatbot_default \
+  -v "D:\\workspaceLocal\\police_chatbot:/work:ro" -v police_chatbot_hfcache:/data:ro -w /work \
+  -e PG_DSN=postgresql://traffic:traffic@db:5432/traffic -e EMBEDDING_BASE_URL=http://127.0.0.1:8090 \
+  python:3.12-slim sh -c "pip install -q onnxruntime 'tokenizers<1' numpy requests 'psycopg[binary]' \
+    && (python tei_standin.py serve /data/models--BAAI--bge-m3/snapshots/<rev> &) && sleep 60 \
+    && python tei_standin.py check corpus.jsonl \
+    && python embed_load.py --corpus corpus.jsonl --embed-changed"
+```
+
 `embed_load.py` writes chunks *and* parsed penalty and deadline rows, each
 attributed to the хэсэг it came from. `calculatePenalty` and `getDeadlines`
 serve them as parsed, labelled as estimates (decision 3: nobody on the police
@@ -757,17 +791,20 @@ answer, and the validator refused all three — the safe failure. Mongolian
 answer quality of the 8B is still unmeasured; run
 `GenerationProbeTest#probe` on a GPU before anything else.
 
-**Law freshness, 2026-12-22.** All ten laws re-fetched and diffed against
-`corpus.jsonl` (2026-09-03). Unchanged: Зөрчлийн тухай хууль 3.4 (1 нэгж =
-1,000₮ still), all of chapter 14 including 14.7, the appeal and payment
-articles of Зөрчил шалган шийдвэрлэх, and Жолоочийн даатгал. Changed: 24
-clauses of Замын хөдөлгөөний дүрэм under Засгийн газрын 2026 оны 405 дугаар
-тогтоол (moped and scooter definitions; parents must not let under-18s ride
-them, 27.2), Замын хөдөлгөөний аюулгүй байдлын тухай 9.6 and 15.4,
-Автотээврийн 15.6, and non-traffic parts of Зөрчлийн тухай (6.3, 6.20, 10.27,
-new 10.31). The corpus is not refreshed yet. Do it before the QA pass starts:
-no review decision exists yet, so re-ingesting now loses nothing, while after
-sign-off every changed row has to be reviewed again.
+**Law freshness, 2026-12-22.** All ten laws re-fetched, and the corpus
+refreshed and reloaded the same day (see "Refreshing the corpus"): 2,100
+chunks, 73 of them new or changed. Unchanged: Зөрчлийн тухай хууль 3.4 (1 нэгж
+= 1,000₮ still), all of chapter 14 including 14.7, the appeal and payment
+articles of Зөрчил шалган шийдвэрлэх, and Жолоочийн даатгал. Changed: clauses
+of Замын хөдөлгөөний дүрэм under Засгийн газрын 2026 оны 405 дугаар тогтоол
+(moped and scooter definitions; parents must not let under-18s ride them,
+27.2), Замын хөдөлгөөний аюулгүй байдлын тухай 9.6 and 15.4, Автотээврийн
+15.6, and non-traffic parts of Зөрчлийн тухай (6.3, 6.20, 10.27, new 10.31),
+which account for all 15 new penalty rows (2,474 → 2,489; deadlines 156).
+No review decision existed, so nothing had to be carried over. The fetcher
+also stopped breaking lines at inline markup: an amendment highlighted in a
+`<span>` used to split words (`хүн` / `ийг`), which hurt trigram search and
+the penalty parser.
 
 8. **The review desk could open the product without anyone accountable.**
    Anyone who could reach it typed any name and approved; undoing an approval
