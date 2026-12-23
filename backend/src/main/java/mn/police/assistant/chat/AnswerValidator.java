@@ -28,10 +28,12 @@ import java.util.stream.Stream;
  *   <li>The penalty block equals a calculatePenalty result and is replaced by
  *       it; the deadline entries equal getDeadlines results and are replaced
  *       by them.</li>
- *   <li>A money or duration figure written in digits in the prose fields
- *       (summary, steps, option text and cost, escalation, a citation's
- *       "why relevant") is one a tool returned. That is where an option's
- *       "costs 50 000₮" would otherwise bypass the structured check
+ *   <li>A money or duration figure in the prose fields (summary, steps,
+ *       option text and cost, escalation, a citation's "why relevant") is one
+ *       a tool returned, whether it is written in digits ("400 нэгж") or in
+ *       words as the law writes it ("дөрвөн зуун нэгж", {@link NumberWords}).
+ *       That is where an option's "costs 50 000₮", or a fine read out of a
+ *       neighbouring provision, would otherwise bypass the structured check
  *       entirely.</li>
  * </ul>
  *
@@ -62,11 +64,12 @@ public final class AnswerValidator {
             "(\\d{1,3}(?:[ .,'\u00a0]\\d{3})+|\\d+(?:[.,]\\d+)?)\\s*(сая|мянга\\S*)?\\s*(₮|төг|нэгж)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    // "5 ажлын өдөр", "15 хоног", "7–30 хоног", "1 жил", "2 долоо хоног".
+    // "5 ажлын өдөр", "ажлын 5 өдрийн дотор", "15 хоног", "7–30 хоног",
+    // "1 жил", "2 долоо хоног".
     // Not after "оны" ("2026 оны 11 сарын 1" is a date, not a duration).
     private static final Pattern DURATION = Pattern.compile(
             "(?<!оны\\s)(?<![\\d.])(\\d+)(?:\\s*[-–—]\\s*(\\d+))?\\s*(?:ажлын\\s+)?"
-                    + "(долоо\\s+хоног|хоног|өдөр|сар|жил)",
+                    + "(долоо\\s+хоног|хоног|өдөр|өдр|сар|жил)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     public static Result validate(AnswerContract a, ToolLedger ledger) {
@@ -209,6 +212,22 @@ public final class AnswerValidator {
                 for (int g = 1; g <= 2; g++) {
                     if (d.group(g) != null && !durations.contains(new BigDecimal(d.group(g)))) {
                         return "duration in text not returned by a tool: " + d.group();
+                    }
+                }
+            }
+            // The same figures written out, as the law writes them.
+            for (NumberWords.Figure f : NumberWords.figures(text)) {
+                BigDecimal v = BigDecimal.valueOf(f.value());
+                switch (f.kind()) {
+                    case UNITS, MONEY -> {
+                        if (!(f.kind() == NumberWords.Kind.UNITS ? units : money).contains(v)) {
+                            return "figure in text not returned by calculatePenalty: " + f.words();
+                        }
+                    }
+                    case DURATION -> {
+                        if (!durations.contains(v)) {
+                            return "duration in text not returned by a tool: " + f.words();
+                        }
                     }
                 }
             }
