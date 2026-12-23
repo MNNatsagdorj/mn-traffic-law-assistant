@@ -805,6 +805,27 @@
         "tags" : [ "chat-controller" ]
       }
     },
+    "/api/laws" : {
+      "get" : {
+        "operationId" : "all",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/Law"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "law-controller" ]
+      }
+    },
     "/api/review/decide" : {
       "post" : {
         "operationId" : "decide",
@@ -1509,6 +1530,25 @@
           }
         },
         "required" : [ "actor", "actorName", "article", "at", "event", "headingPath", "id", "kind", "lawId", "lawName", "lost", "part", "reason", "rowId", "source", "textChanged", "value" ]
+      },
+      "Law" : {
+        "type" : "object",
+        "properties" : {
+          "fetchedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "id" : {
+            "type" : [ "string", "null" ]
+          },
+          "nameMn" : {
+            "type" : [ "string", "null" ]
+          },
+          "sourceUrl" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "fetchedAt", "id", "nameMn", "sourceUrl" ]
       },
       "Login" : {
         "type" : "object",

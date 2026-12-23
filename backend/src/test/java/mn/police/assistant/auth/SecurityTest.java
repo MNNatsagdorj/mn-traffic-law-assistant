@@ -6,6 +6,8 @@ import mn.police.assistant.admin.AccountController;
 import mn.police.assistant.admin.AccountRepository;
 import mn.police.assistant.chat.ChatController;
 import mn.police.assistant.chat.ChatService;
+import mn.police.assistant.law.LawController;
+import mn.police.assistant.law.LawRepository;
 import mn.police.assistant.pii.PiiKeys;
 import mn.police.assistant.qalog.QaLogController;
 import mn.police.assistant.qalog.QaLogRepository;
@@ -29,6 +31,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.time.OffsetDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,7 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * role check rather than the token.
  */
 @WebMvcTest(controllers = {AuthController.class, ReviewController.class, ChatController.class,
-        AccountController.class, QaLogController.class})
+        AccountController.class, QaLogController.class, LawController.class})
 @Import({SecurityConfig.class, MemoryRateCounter.class, LoginThrottle.class, Passwords.class})
 class SecurityTest {
 
@@ -70,6 +75,7 @@ class SecurityTest {
     @MockitoBean AccountRepository accounts;
     @MockitoBean QaLogRepository qaLog;
     @MockitoBean PiiKeys keys;
+    @MockitoBean LawRepository laws;
 
     static final String PASSWORD = "correct horse battery staple";
     static final String APPROVE = "{\"kind\":\"penalty\",\"rowId\":1,\"action\":\"approve\"}";
@@ -247,6 +253,23 @@ class SecurityTest {
         when(chat.answer(anyString(), any(), any())).thenThrow(new ResponseStatusException(HttpStatus.I_AM_A_TEAPOT));
         mvc.perform(post("/api/chat").contentType(MediaType.APPLICATION_JSON).content(QUESTION))
                 .andExpect(status().isIAmATeapot());
+    }
+
+    @Test
+    void theLawListIsOpenToReadAndShutToEverythingElse() throws Exception {
+        when(laws.list()).thenReturn(List.of(new LawRepository.Law("zorchil", "Зөрчлийн тухай",
+                "https://legalinfo.mn/mn/detail?lawId=12695", OffsetDateTime.parse("2026-12-22T08:16:31Z"))));
+        mvc.perform(get("/api/laws"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=600, public"))
+                .andExpect(jsonPath("$[0].id").value("zorchil"))
+                .andExpect(jsonPath("$[0].nameMn").value("Зөрчлийн тухай"))
+                .andExpect(jsonPath("$[0].sourceUrl").value("https://legalinfo.mn/mn/detail?lawId=12695"))
+                .andExpect(jsonPath("$[0].fetchedAt").exists());
+        // Only that one read: no writing, and nothing underneath it.
+        mvc.perform(post("/api/laws").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/laws/zorchil")).andExpect(status().isUnauthorized());
     }
 
     @Test

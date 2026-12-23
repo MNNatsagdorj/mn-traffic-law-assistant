@@ -5,6 +5,7 @@ import mn.police.assistant.web.RateLimitFilter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
@@ -28,8 +29,9 @@ import java.util.Locale;
 
 /**
  * Who may call what. The backend serves two separate sites and nothing else:
- * the citizen site (/api/chat, no login) and the admin site (/api/auth,
- * /api/review, /api/admin, staff accounts). Any other path is refused.
+ * the citizen site (/api/chat and reading /api/laws, no login) and the admin
+ * site (/api/auth, /api/review, /api/admin, staff accounts). Any other path
+ * is refused.
  *
  * <p>Staff sign in through /api/auth/login (AuthController) into a session
  * that lives in redis (spring-session), so several backend instances can
@@ -67,6 +69,8 @@ public class SecurityConfig {
                     .requestMatchers("/api/admin/**").hasRole(ROLE_SUPERADMIN)
                     .requestMatchers("/api/auth/password").authenticated()
                     .requestMatchers("/api/auth/**", "/api/chat", "/api/chat/**", "/error").permitAll()
+                    // the citizen site names and links the laws an answer cites
+                    .requestMatchers(HttpMethod.GET, "/api/laws").permitAll()
                     // exists only where springdoc.api-docs.enabled (profile local)
                     .requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll()
                     .anyRequest().denyAll())

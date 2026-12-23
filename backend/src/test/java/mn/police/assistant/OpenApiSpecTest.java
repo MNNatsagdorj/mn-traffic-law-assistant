@@ -46,7 +46,7 @@ class OpenApiSpecTest {
         assertThat(spec.at("/paths").fieldNames()).toIterable().contains(
                 "/api/auth/me", "/api/auth/login", "/api/auth/logout",
                 "/api/review/queue", "/api/review/decide", "/api/review/history",
-                "/api/chat");
+                "/api/chat", "/api/chat/stream", "/api/laws");
 
         Files.createDirectories(SPEC.getParent());
         String text = m.writeValueAsString(spec).replace("\r\n", "\n") + "\n";
