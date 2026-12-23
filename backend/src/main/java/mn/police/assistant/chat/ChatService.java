@@ -16,6 +16,7 @@ import reactor.core.scheduler.Schedulers;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 @Service
 public class ChatService {
@@ -171,16 +172,30 @@ public class ChatService {
     }
 
     public Flux<ChatEvent> events(String question, String clientAddress) {
+        return stream(progress -> answer(question, clientAddress, progress));
+    }
+
+    /**
+     * The events of one blocking piece of work: each step as it reports it,
+     * then its answer.
+     *
+     * <p>{@code subscribeOn(…, false)}: the work holds its worker thread until
+     * the answer exists. By default the reader's request for the next event is
+     * run on that same worker, behind the work, so every step after the first
+     * reached the page together with the answer. With {@code false} the
+     * request runs on the reader's own thread and each step goes out as it
+     * happens.
+     */
+    static Flux<ChatEvent> stream(Function<Consumer<ToolLedger.Step>, AnswerContract> work) {
         return Flux.<ChatEvent>create(sink -> {
             try {
-                AnswerContract a = answer(question, clientAddress,
-                        step -> sink.next(ChatEvent.progress(step.mn)));
+                AnswerContract a = work.apply(step -> sink.next(ChatEvent.progress(step.mn)));
                 sink.next(ChatEvent.answer(a));
                 sink.complete();
             } catch (RuntimeException e) {
                 sink.error(e);
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).subscribeOn(Schedulers.boundedElastic(), false);
     }
 
     AnswerContract parse(String raw) {
