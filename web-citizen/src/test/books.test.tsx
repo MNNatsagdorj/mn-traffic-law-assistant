@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
+import { nearMatch } from '../books/Find';
 import { fakeServer, FINES, RULES } from './fakeServer';
 
 let server: ReturnType<typeof fakeServer>;
@@ -161,5 +162,23 @@ describe('the fines', () => {
     expect(screen.getByTestId('fines-note')).toHaveTextContent('Зөвхөн эрх бүхий албан тушаалтан хянаж баталгаажуулсан');
     expect(parts[1]).toHaveTextContent('Хувь хүн');
     expect(parts[1]).not.toHaveTextContent('Тооцоолсон');
+  });
+});
+
+describe('a closed row', () => {
+  const LONG = '1.2.29. “төмөр замын гарам” гэж төмөр замтай нэг түвшинд огтлолцсон замын хэсгийг хэлэх бөгөөд гэрлэн дохиогоор тоноглосон байж болно';
+
+  it('starts a long line a few words before a match far in', () => {
+    const near = nearMatch(LONG, 'Гэрлэн  дохио');
+    expect(near.startsWith('…')).toBe(true);
+    expect(near.endsWith('байж болно')).toBe(true);
+    expect(near.toLowerCase().indexOf('гэрлэн дохио')).toBeLessThan(20);
+    expect(LONG.endsWith(near.slice(1))).toBe(true);
+  });
+
+  it('keeps a line whose match is near the start, and any line without a search', () => {
+    expect(nearMatch(LONG, 'төмөр')).toBe(LONG);
+    expect(nearMatch(LONG, '')).toBe(LONG);
+    expect(nearMatch('богино мөр', 'мөр')).toBe('богино мөр');
   });
 });

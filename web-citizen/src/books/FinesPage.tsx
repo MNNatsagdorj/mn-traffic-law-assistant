@@ -3,7 +3,7 @@ import { fines, type FinePart, type Sanction } from '../api/chat';
 import { useLaws } from '../laws/LawsContext';
 import { detentionTerm, grouped, lawTitle, licenceTerm, partFine, safeUrl, subjectLabel } from '../lib/format';
 import { ChevronIcon, ExternalIcon } from '../ui/icons';
-import { Filter, fold, Loading, Marked, Nothing, previewLine, ReadFailed, SearchField, withoutNumber } from './Find';
+import { Filter, fold, Loading, Marked, Nothing, Preview, previewLine, ReadFailed, SearchField, withoutNumber } from './Find';
 import { useRead } from './useRead';
 
 /** "14.7 дугаар зүйл. Замын хөдөлгөөний ..." → "Замын хөдөлгөөний ...", for the filter. */
@@ -132,22 +132,25 @@ function PartRow({ article, part, gated, query }: {
       <details className="group" data-testid="fine">
         <summary className="flex items-start gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface/60 transition-colors">
           <span className="tabular shrink-0 mt-px text-[11px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{code}</span>
-          <span className="flex-1 min-w-0 text-[13px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
-            <Marked text={withoutNumber(preview, part.part)} query={query} />
-          </span>
-          <span className="shrink-0 text-right">
-            {fine ? (
-              <>
-                <span className="tabular block text-[13.5px] font-bold leading-snug">{fine.amount}</span>
-                <span className="block text-[10.5px] text-muted leading-snug">
-                  {[fine.subject, fine.verified ? null : 'Тооцоолсон'].filter(Boolean).join(' · ')}
+          {/* On a phone the amount goes under the text, which keeps the full width; beside it from sm up. */}
+          <span className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
+            <span className="min-w-0 sm:flex-1 text-[13px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
+              <Preview line={withoutNumber(preview, part.part)} query={query} />
+            </span>
+            <span className="sm:shrink-0 sm:text-right">
+              {fine ? (
+                <span className="flex flex-wrap items-baseline gap-x-2 sm:block">
+                  <span className="tabular sm:block text-[13.5px] font-bold leading-snug">{fine.amount}</span>
+                  <span className="sm:block text-[10.5px] text-muted leading-snug">
+                    {[fine.subject, fine.verified ? null : 'Тооцоолсон'].filter(Boolean).join(' · ')}
+                  </span>
                 </span>
-              </>
-            ) : (
-              <span className="block text-[11px] text-muted leading-snug max-w-[7rem]">
-                {gated ? 'Баталгаажаагүй' : 'Дүнг бичвэрээс үзнэ үү'}
-              </span>
-            )}
+              ) : (
+                <span className="block text-[11px] text-muted leading-snug sm:max-w-[7rem]">
+                  {gated ? 'Баталгаажаагүй' : 'Дүнг бичвэрээс үзнэ үү'}
+                </span>
+              )}
+            </span>
           </span>
           <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform group-open:rotate-180" />
         </summary>

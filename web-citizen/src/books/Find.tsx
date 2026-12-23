@@ -70,6 +70,39 @@ export function previewLine(text: string, query: string): string {
   return (q && lines.find(line => fold(line).includes(q))) || lines[0] || '';
 }
 
+/** Characters of a line that two clamped lines on a phone show before a match. */
+const LEAD = 48;
+
+/**
+ * A long line that matches far in, cut to start a few words before the
+ * match, so that the mark is inside the two lines a closed row shows. Any
+ * other line is given back as it is.
+ */
+export function nearMatch(line: string, query: string): string {
+  const q = fold(query);
+  if (!q) return line;
+  const flat = line.replace(/\s+/g, ' ');
+  const at = flat.toLowerCase().indexOf(q);
+  if (at <= LEAD) return line;
+  const cut = flat.lastIndexOf(' ', at - 12);
+  return '…' + flat.slice(cut < 0 ? at : cut + 1);
+}
+
+/**
+ * A row's summary line, marked: from near the match while the row is closed,
+ * whole once it is open (the hidden one is display:none, so it is read once).
+ */
+export function Preview({ line, query }: { line: string; query: string }) {
+  const near = nearMatch(line, query);
+  if (near === line) return <Marked text={line} query={query} />;
+  return (
+    <>
+      <span className="group-open:hidden"><Marked text={near} query={query} /></span>
+      <span className="hidden group-open:inline"><Marked text={line} query={query} /></span>
+    </>
+  );
+}
+
 export function Loading() {
   return <p className="px-4 py-6 text-center text-[13px] text-muted">Уншиж байна…</p>;
 }

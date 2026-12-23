@@ -3,7 +3,7 @@ import { rules, type Clause } from '../api/chat';
 import { useLaws } from '../laws/LawsContext';
 import { dayOf, safeUrl } from '../lib/format';
 import { ChevronIcon, ExternalIcon } from '../ui/icons';
-import { Filter, fold, Loading, Marked, Nothing, previewLine, ReadFailed, SearchField, withoutNumber } from './Find';
+import { Filter, fold, Loading, Marked, Nothing, Preview, previewLine, ReadFailed, SearchField, withoutNumber } from './Find';
 import { useRead } from './useRead';
 
 /**
@@ -99,7 +99,7 @@ function ClauseRow({ article, text, query }: { article: string; text: string; qu
         <summary className="flex items-start gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface/60 transition-colors">
           <span className="tabular shrink-0 mt-px text-[11px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{article}</span>
           <span className="flex-1 min-w-0 text-[13px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
-            <Marked text={withoutNumber(preview, article)} query={query} />
+            <Preview line={withoutNumber(preview, article)} query={query} />
           </span>
           <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform group-open:rotate-180" />
         </summary>
