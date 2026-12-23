@@ -213,6 +213,68 @@ class AnswerValidatorTest {
                 "Энэ заалтаар 400 нэгжээр торгоно.")), ledger).ok()).isTrue();
     }
 
+    // The first answer a real model gave (2026-12-23): calculatePenalty had
+    // returned 400 units for drunk driving, and the summary gave the fine of
+    // the provision next to it, in words as the law writes it.
+    @Test
+    void aFineWrittenInWordsThatNoToolReturnedIsRefused() {
+        var r = AnswerValidator.validate(answer(DRUNK, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")),
+                "Согтуугаар жолоо барьсан тохиолдолд хүнийг хорин нэгжтэй тэнцэх хэмжээний "
+                        + "төгрөгөөр, хуулийн этгээдийг хоёр зуун нэгжтэй тэнцэх хэмжээний "
+                        + "төгрөгөөр торгоно."), ledger);
+        assertThat(r.ok()).isFalse();
+        assertThat(r.reason()).contains("хорин нэгжтэй");
+    }
+
+    @Test
+    void recordedSanctionsMayBeRestatedInWords() {
+        var r = AnswerValidator.validate(answer(DRUNK, List.of(),
+                List.of(appealOption("Ажлын таван өдрийн дотор, зардалгүй")),
+                List.of(cite("zorchil:14.7:p1")),
+                "Хүнийг дөрвөн зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр, өөрөөр хэлбэл дөрвөн зуун "
+                        + "мянган төгрөгөөр торгож, жолоодох эрхийг нэг жилийн хугацаагаар хасна, "
+                        + "эсхүл долоогоос гуч хоногийн хугацаагаар баривчилна. "
+                        + "Нэг нэгж нь нэг мянган төгрөг."), ledger);
+        assertThat(r.reason()).isNull();
+    }
+
+    @Test
+    void moneyAndDurationsWrittenInWordsAreCheckedLikeDigits() {
+        var money = AnswerValidator.validate(answer(null, List.of(),
+                List.of(appealOption("Гомдол гаргахад тавин мянган төгрөгийн хураамжтай")),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+        assertThat(money.reason()).contains("тавин мянган төгрөгийн");
+
+        var window = AnswerValidator.validate(answer(null, List.of(),
+                List.of(appealOption("Арван дөрөв хоногийн дотор")),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+        assertThat(window.reason()).contains("арван дөрөв хоногийн");
+
+        // The lower end of a range is a figure as well.
+        var range = AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "Гурваас гуч хоног баривчилна."), ledger);
+        assertThat(range.reason()).contains("гурваас гуч хоног");
+    }
+
+    @Test
+    void aDurationBeforeAnInflectedDayIsChecked() {
+        // "өдрийн" drops the vowel of "өдөр"; it is how a window is usually said.
+        var r = AnswerValidator.validate(answer(null, List.of(),
+                List.of(appealOption("Ажлын 10 өдрийн дотор")),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+        assertThat(r.reason()).contains("10 өдр");
+    }
+
+    @Test
+    void numberWordsThatCountSomethingElseAreLeftAlone() {
+        var r = AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")),
+                "Хоёр жолооч хоёулаа буруутай бол нэг талаас гомдол гаргаж болно. "
+                        + "Нэгжлэг хийх, арван найман нас хүрээгүй хүнийг жолоодуулах тухай заалт биш."), ledger);
+        assertThat(r.reason()).isNull();
+    }
+
     @Test
     void optionLinkedToAnUnknownDeadlineIsRefused() {
         Option o = new Option("Гомдол", "…", "…", 999L, List.of("zorchil:14.7:p1"));
