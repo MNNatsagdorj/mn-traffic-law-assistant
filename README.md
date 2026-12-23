@@ -327,17 +327,98 @@ re-inserts its penalty rows, which clears that bookkeeping.
 Generation:
 
 ```bash
-docker compose --profile gpu up -d llm     # needs an NVIDIA GPU; serves Qwen/Qwen3-8B
+docker compose --profile gpu up -d llm       # needs an NVIDIA GPU; serves Qwen/Qwen3-8B
+docker compose --profile cpu up -d llm-cpu   # no GPU: a 4-bit Qwen3-4B, to run the chain and no more
 ```
 
 Decision 1 rules out hosted third-party models: citizen questions must not
 leave Mongolia, in development as well as in production. `LLM_BASE_URL` /
 `LLM_API_KEY` exist so the backend can point at a *separate on-prem*
 OpenAI-compatible server (another vLLM box on the local network), nothing
-else. So Phase 1 needs a GPU before generation can be tested at all. Retrieval
-can still be worked on without one, since the benchmark and `HybridRetriever`
-never touch the model. Mongolian output quality is therefore capped by what
-Qwen3-8B can do; budget prompt-engineering time accordingly.
+else. So Phase 1 needs a GPU before answers can be judged at all: without one
+the chain runs ("Generation on a CPU"), too slowly and on too small a model
+to say anything about them. Retrieval can still be worked on without either,
+since the benchmark and `HybridRetriever` never touch the model. Mongolian
+output quality is therefore capped by what Qwen3-8B can do; budget
+prompt-engineering time accordingly.
+
+### Generation on a CPU
+
+`llm-cpu` is llama.cpp's server with a 4-bit Qwen3-4B (the official
+`Qwen/Qwen3-4B-GGUF`, 2.5 GB) on the host port and protocol of `llm`. It
+exists to run the whole chain on a PC with no GPU: the model choosing tools,
+the tools answering from the database, the JSON, the validator, a site
+waiting on the stream. It does not show what answers will be like: a
+question that searches the law takes twenty minutes or more, and the 4B gets
+the law wrong (below). Like `llm` it is self-hosted: a question goes no
+further than the container.
+
+```bash
+docker compose --profile cpu up -d llm-cpu   # first start fetches the weights into the llmmodels volume
+curl -s http://127.0.0.1:8000/health         # {"status":"ok"} once the model is loaded
+
+# The backend has to be told the model's name. Outside compose:
+export SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL=Qwen/Qwen3-4B
+# In compose:
+LLM_MODEL=Qwen/Qwen3-4B LLM_BASE_URL=http://llm-cpu:8080 docker compose --profile app up -d backend
+```
+
+llama.cpp answers under any name; the name is what `qa_log.model` records.
+Compose reads `LLM_CPU_THREADS` (default 6: the physical cores),
+`LLM_CPU_CTX` (16384, as `llm`), `LLM_CPU_MAX_TOKENS` (2048: where an answer
+is cut) and `LLM_CPU_OFFLINE=1` (do not contact Hugging Face again once the
+weights are in the volume). Docker Desktop's VM needs about 16 GB (Settings →
+Resources): mid-answer the server holds 5 GB and TEI 4.5 GB, more together
+than the default 8.
+
+**Measured, 2026-12-23** on a 6-core i5-10400, with `APP_REVIEW_GATE=false`,
+asking «Согтуугаар жолоо барьсан бол ямар хариуцлага хүлээх вэ?» twice. The
+second time nothing else was running:
+
+| Round | Read | Written |
+|---|---|---|
+| 1 | 4,281 tokens in 110 s: system prompt, six tool definitions, question, format instructions | the `searchLaw` call: 41 tokens in 10 s |
+| 2 | 7,010 tokens in 326 s: eight search hits | the `calculatePenalty` call: 44 tokens in 27 s |
+| 3 | 139 tokens in 10 s: the penalty | the `getDeadlines` call: 31 tokens in 21 s |
+| 4 | the deadlines | the answer, at 1.3–1.4 tokens a second |
+
+The last round is most of the wait. The first time the answer was 1,170
+tokens, written in 13.5 minutes, and the whole question took 25 (a build was
+using the same cores for part of it). The second time the model did not stop:
+2,621 tokens in 34 minutes when its server was stopped by hand, and it would
+have gone on to the end of the context. Hence `--predict`: an answer cut at
+2,048 tokens does not parse and is refused, after at most 26 minutes of
+writing.
+
+Where the time goes. Mongolian costs this tokenizer 0.63–0.69 tokens a
+character, so a request is 4,281 tokens before the model has seen a
+provision: the system prompt 1,560, the six tool definitions about 1,500, the
+format instructions (the answer's JSON schema) 1,132. Eight search hits add
+7,000. And writing slows as the context fills: 8.7 tokens a second with 260
+tokens of context, 5 with 3,100, 3.9 with 4,300, 1.4 with 11,400. The hits
+cost twice: five minutes to read, and every token of the answer after them
+comes at a third of the speed. Threads (6 or 12) and flash attention (on or
+off) changed nothing worth having on a 3,100-token prompt: 33–41 tokens a
+second read, 4.5–6.6 written. Fewer or shorter hits should, by these
+figures; that changes what the model is given, belongs with the 8B's
+evaluation, and was not tried.
+
+What the 4B did with it. The first answer passed the validator and was
+wrong. `calculatePenalty` had returned 400 units for drunk driving (14.7 part
+5) and the penalty block showed them; the summary above it said "хорин нэгж",
+twenty units, which is part 55 of the same article (making a drunk or
+unlicensed person drive), cited with a word-for-word quote. Steps, options
+and deadlines were empty. The validator read figures in digits only; it now
+reads them in words too and refuses that answer (item 19 below). The second
+answer never ended. A third question, asked through the citizen site in a
+browser («Торгуулийн хуудас авлаа. Гомдол гаргах хугацаа хэд хоног вэ?»), was
+over in 277 s because the model went straight to `getDeadlines` and never
+searched: the page showed that step after 144 s, the answer was refused as
+ungrounded (no citation, or the model's own `INSUFFICIENT`), and the page
+showed the refusal.
+
+So: use `llm-cpu` to see the chain work and to build against real waits.
+Judge answers with `GenerationProbeTest#probe` on the GPU.
 
 ---
 
@@ -352,7 +433,8 @@ init.sql                  pgvector + pg_trgm schema, penalties, config, audit lo
 006_review_history.sql    migration: append-only review_event + review_history view
 007_app_role.sql          migration: traffic_app, the backend's login (reads + review decisions)
 008_admin.sql             migration: super-admin, account_event, encrypted qa_log, pii_access, reveal_question()
-docker-compose.yml        db, redis, tei, reranker (profile), llm (profile), backend (profile)
+docker-compose.yml        db, redis, tei, reranker (profile), llm (profile, GPU),
+                          llm-cpu (profile, no GPU), backend (profile)
 
 fetch_legalinfo.py        legalinfo.mn -> corpus.jsonl  (LAWS table lives here)
 ingest_legalinfo.py       article / clause splitter, amendment stripping
@@ -381,6 +463,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     chat/ChatService          Mongolian system prompt, tool wiring, parsing
     chat/ToolLedger           what the tools returned during one request
     chat/AnswerValidator      answer checked against the ledger; failures refuse
+    chat/NumberWords          figures the model wrote out in words, for that check
     chat/AnswerContract       the JSON shape the model must return
     retrieval/HybridRetriever dense + trigram, RRF, exact article lookup
     retrieval/EmbeddingClient TEI /embed client
@@ -676,7 +759,8 @@ This is enforced, not requested. Every tool call during a request is recorded
 in a `ToolLedger`; `AnswerValidator` refuses the answer if its penalty or a
 deadline differs from what a tool returned, if it cites a chunk no tool
 returned, or if the prose mentions a ₮ / нэгж amount or a day/month/year
-duration that no tool returned. On success the penalty and deadlines served
+duration that no tool returned, in digits ("400 нэгж") or written out as the
+law writes it ("дөрвөн зуун нэгж"). On success the penalty and deadlines served
 are the ledger's own objects, so a figure the model retyped never reaches the
 citizen. A prompt rule ("copy the tool's values") makes refusals rarer; the
 validator is what makes them safe.
@@ -1072,7 +1156,43 @@ the penalty parser.
     a real model.** This PC has no model server, so the answer card was
     rendered from a scripted stream in the real event format.
 
-Not fixed yet: `searchLaw` still cuts each chunk at 1,200 characters and cites
+18. **Every progress step after the first reached the page with the answer.**
+    `ChatService` ran its blocking work with `subscribeOn(boundedElastic())`,
+    which by default also runs the reader's request for the next event on
+    that worker, behind the work. Spring MVC asks for one event at a time, so
+    the first step went out and the rest waited. The scripted model of
+    `ChatFlowDbTest` answers in milliseconds and could not show it; the first
+    real answer did (first step after 196 s, the other three with the answer
+    after 1,513 s). Now `subscribeOn(…, false)`. Checked: `ChatStreamTest`,
+    which reads the stream as the servlet writer does while the model is held
+    back and fails without the change; and the real chain, where the steps
+    arrived after 121 s, 474 s and 505 s.
+19. **A fine written in words was not checked.** The validator compared the
+    prose with the tool results only for figures in digits, and the law
+    writes every fine in words. The first real answer copied one from the
+    wrong provision and passed ("Generation on a CPU"). `NumberWords` reads
+    number-words directly before нэгж, төгрөг, or a day, month or year, with
+    working days, weeks and the lower end of a range ("долоогоос гуч хоног"),
+    and those figures are held to the rule for digits: one a tool returned,
+    or the answer is refused. Also, a digit before an inflected day ("ажлын
+    10 өдрийн дотор") was not seen as a duration. Checked:
+    `AnswerValidatorTest` (5 new cases, one of them the real answer's
+    sentence; number-words that count something else are left alone),
+    `NumberWordsTest`, and the whole suite with `IT_DB_URL` (108 tests).
+20. **Generation could not be run on this PC.** `llm-cpu` runs it, slowly and
+    on a model too small to judge answers by: "Generation on a CPU" has how
+    to start it and what was measured. It closes what item 17 left open only
+    that far: real tool rounds, real JSON, the validator's verdict on it, the
+    `error` event when the model server went away mid-answer (2 s later,
+    after Spring AI's two attempts, nothing of the question in the log), and
+    the built citizen site in headless Edge against the jar and the model: a
+    step shown while it waits, then the refusal card, no console error. **Not
+    checked: an answer that is right.** None of the three was.
+
+Not fixed yet: the backend sets no limit on an answer's length (`llm-cpu` has
+its own), so a model that does not stop writes to the end of the context;
+`searchLaw`'s eight hits are 7,000 of a prompt's 11,400 tokens;
+`searchLaw` still cuts each chunk at 1,200 characters and cites
 a sub-chunk by its first part; the owner login still defaults to the
 password `traffic` (set `DB_PASSWORD`); containers started from an older
 compose file keep their old port bindings until recreated; staff sign-in has
