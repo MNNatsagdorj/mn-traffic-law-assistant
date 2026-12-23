@@ -12,12 +12,15 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Objects;
 
 /**
  * Ends a staff session when its account changed after sign-in: disabled, a
- * new role, or a new password (set by the account on another device, or reset
- * by a super-admin). Without this a disabled account would keep its session,
- * and its role, until the session timed out.
+ * new role, a new password (set by the account on another device, or reset
+ * by a super-admin), or its second factor reset or set up anew. Without this a
+ * disabled account would keep its session, and its role, until the session
+ * timed out. A session signed in without a second factor (made before 009)
+ * ends too.
  *
  * <p>One primary-key lookup per signed-in request. Only the admin site signs
  * in, so the citizen chat never pays for it.
@@ -46,7 +49,9 @@ final class StaleSessionFilter extends OncePerRequestFilter {
         try {
             return reviewers.loadUserByUsername(signedIn.getUsername()) instanceof StaffUser now
                     && now.getRole().equals(signedIn.getRole())
-                    && now.getPasswordStamp().equals(signedIn.getPasswordStamp());
+                    && now.getPasswordStamp().equals(signedIn.getPasswordStamp())
+                    && signedIn.getSecondFactorSince() != null
+                    && Objects.equals(now.getSecondFactorSince(), signedIn.getSecondFactorSince());
         } catch (UsernameNotFoundException e) {
             return false;   // disabled
         }

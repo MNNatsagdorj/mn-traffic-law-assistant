@@ -1,6 +1,7 @@
 // A stand-in for the backend, at the fetch() level: the session, its CSRF
-// token (rotated at sign-in, sign-out and expiry, refused when stale, as
-// Spring Security does), the review endpoints and their history.
+// token (rotated after the password, at sign-in, sign-out and expiry, refused
+// when stale, as Spring Security does), the two sign-in steps, the review
+// endpoints and their history.
 import type { Access, Account, AccountEvent, HistoryEvent, QueueRow, QuestionRow } from '../api/client';
 
 export const ROWS: QueueRow[] = [
@@ -56,9 +57,21 @@ export interface Call {
 
 type Reply = { status: number; body?: unknown } | 'network';
 
-export function fakeServer(account = { username: 'bat', displayName: 'Бат', role: 'official', password: 'pw' }) {
+/** The code the account's authenticator app shows in these tests. */
+export const CODE = '123456';
+export const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+export const WRONG_CODE = 'Код буруу байна. Аппын одоо харуулж буй 6 оронтой кодыг оруулна уу.';
+export const START_AGAIN = 'Нэвтрэх хугацаа дууссан. Нэвтрэх нэр, нууц үгээ дахин оруулна уу.';
+
+type FakeAccount = { username: string; displayName: string; role: string; password: string; enrolled?: boolean };
+
+export function fakeServer(account: FakeAccount = { username: 'bat', displayName: 'Бат', role: 'official', password: 'pw' }) {
   const s = {
     signedIn: false,
+    /** the password was right and the code has not come yet */
+    pending: false,
+    /** false: the account has no second factor yet, and sets one up at sign-in */
+    enrolled: account.enrolled ?? true,
     csrf: 'tok-anon',
     decided: new Set<number>(),
     /** the super-admin's data: accounts, their history, questions, readings */
@@ -107,6 +120,19 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
         if (body?.username !== account.username || body?.password !== account.password) {
           return json(401, { message: 'Нэвтрэх нэр эсвэл нууц үг буруу байна.' });
         }
+        s.signedIn = false;
+        s.pending = true;
+        s.csrf = 'tok-pw';
+        return json(200, s.enrolled
+          ? { next: 'code', secret: null, otpauthUri: null }
+          : { next: 'setup', secret: SECRET,
+              otpauthUri: `otpauth://totp/Test:${account.username}?secret=${SECRET}&issuer=Test` });
+      }
+      if (path === '/api/auth/second-factor') {
+        if (!s.pending) return json(409, { message: START_AGAIN });
+        if (String(body?.code ?? '').replace(/\s/g, '') !== CODE) return json(401, { message: WRONG_CODE });
+        s.pending = false;
+        s.enrolled = true;
         s.signedIn = true;
         s.csrf = 'tok-1';
         return json(204);
@@ -183,7 +209,8 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
     if (route === '/api/admin/accounts' && method === 'POST') {
       if (find(String(body?.username))) return json(409, { message: 'Энэ нэвтрэх нэр бүртгэлтэй байна.' });
       const created: Account = { username: String(body?.username), displayName: String(body?.displayName),
-                                 role: String(body?.role), createdAt: '2026-12-22T08:00:00.000+00:00', disabledAt: null };
+                                 role: String(body?.role), createdAt: '2026-12-22T08:00:00.000+00:00', disabledAt: null,
+                                 secondFactorSince: null };
       a.accounts.push(created);
       log(created.username!, 'created', { role: created.role!, display_name: created.displayName! });
       return json(201, created);
@@ -193,7 +220,7 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
       return json(200, a.events.filter(e => e.id < before && (!q.get('username') || e.username === q.get('username')))
                                 .slice(0, Number(q.get('limit'))));
     }
-    const m = route.match(/^\/api\/admin\/accounts\/([^/]+)(?:\/(password|disable|enable))?$/);
+    const m = route.match(/^\/api\/admin\/accounts\/([^/]+)(?:\/(password|disable|enable|second-factor\/reset))?$/);
     if (m) {
       const target = find(m[1]);
       if (!target) return json(404, { message: 'Ийм бүртгэл олдсонгүй.' });
@@ -205,6 +232,7 @@ export function fakeServer(account = { username: 'bat', displayName: 'Бат', r
       if (m[2] === 'password') { log(target.username!, 'password_changed'); return json(204); }
       if (m[2] === 'disable') { target.disabledAt = '2026-12-22T08:00:00.000+00:00'; log(target.username!, 'disabled'); }
       if (m[2] === 'enable') { target.disabledAt = null; log(target.username!, 'enabled'); }
+      if (m[2] === 'second-factor/reset') { target.secondFactorSince = null; log(target.username!, 'second_factor_reset'); }
       return json(200, target);
     }
     if (route === '/api/admin/questions' && method === 'GET') {
@@ -237,7 +265,8 @@ export const QUESTIONS_TEXT: Record<number, string> = {
 
 function adminData() {
   const account = (username: string, displayName: string, role: string, disabledAt: string | null = null): Account =>
-    ({ username, displayName, role, createdAt: '2026-12-01T00:00:00.000+00:00', disabledAt });
+    ({ username, displayName, role, createdAt: '2026-12-01T00:00:00.000+00:00', disabledAt,
+       secondFactorSince: username === 'dev1' ? null : '2026-12-02T00:00:00.000+00:00' });
   const question = (id: number, grounded: boolean): QuestionRow => ({
     id, askedAt: '2026-12-22T07:00:00.000+00:00', model: 'Qwen3-4B', grounded, refused: !grounded,
     confidence: grounded ? 'MEDIUM' : 'INSUFFICIENT', latencyMs: 8400, retrievedIds: ['zorchil:14.7'],

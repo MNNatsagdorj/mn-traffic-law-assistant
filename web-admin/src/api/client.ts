@@ -8,6 +8,7 @@ import type { components } from './schema';
 
 type Schemas = components['schemas'];
 export type Me = Schemas['Me'];
+export type LoginStep = Schemas['LoginStep'];
 export type QueueRow = Schemas['QueueRow'];
 export type Progress = Schemas['Progress'];
 export type HistoryEvent = Schemas['HistoryEvent'];
@@ -96,8 +97,20 @@ export async function me(): Promise<Me> {
   return m;
 }
 
-export async function login(username: string, password: string): Promise<Me> {
-  await request<void>('/api/auth/login', { username, password });
+/**
+ * The password, the first of two steps: nothing is signed in yet. The answer
+ * says whether to ask for a code or to set the authenticator app up first.
+ * The session and its token change, so /me is read again.
+ */
+export async function login(username: string, password: string): Promise<LoginStep> {
+  const step = await request<LoginStep>('/api/auth/login', { username, password });
+  await me();
+  return step;
+}
+
+/** The code from the authenticator app, the second step: signed in. */
+export async function secondFactor(code: string): Promise<Me> {
+  await request<void>('/api/auth/second-factor', { code });
   return me();
 }
 
@@ -157,6 +170,11 @@ export function changeAccount(username: string, change: { displayName?: string; 
 
 export function resetPassword(username: string, password: string) {
   return request<void>(`/api/admin/accounts/${seg(username)}/password`, { password });
+}
+
+/** A lost or replaced phone: the account sets a new factor up at its next sign-in. */
+export function resetSecondFactor(username: string) {
+  return request<Account>(`/api/admin/accounts/${seg(username)}/second-factor/reset`, {});
 }
 
 export function setDisabled(username: string, disabled: boolean) {

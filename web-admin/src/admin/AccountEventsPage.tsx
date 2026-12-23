@@ -14,6 +14,8 @@ const EVENT: Record<string, string> = {
   password_changed: 'Нууц үг сольсон',
   disabled: 'Идэвхгүй болгосон',
   enabled: 'Идэвхжүүлсэн',
+  second_factor_set: 'Хоёр дахь алхам тохируулсан',
+  second_factor_reset: 'Хоёр дахь алхмыг шинэчилсэн',
   deleted: 'Устгасан',
 };
 

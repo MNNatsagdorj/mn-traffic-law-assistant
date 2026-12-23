@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import mn.police.assistant.admin.AccountRepository.Account;
 import mn.police.assistant.admin.AccountRepository.AccountEvent;
 import mn.police.assistant.auth.Passwords;
+import mn.police.assistant.auth.SecondFactorRepository;
 import mn.police.assistant.web.ApiError;
 import mn.police.assistant.web.ApiException;
 import org.springframework.dao.DuplicateKeyException;
@@ -28,13 +29,13 @@ import java.util.Set;
 
 /**
  * Super-admin: the review desk's accounts. Creates qa and official accounts,
- * renames them, changes their role, resets their password, disables and
- * enables them. Super-admin accounts are not managed here (008_admin.sql:
+ * renames them, changes their role, resets their password or their second
+ * sign-in factor, disables and enables them. Super-admin accounts are not managed here (008_admin.sql:
  * the owner makes them in psql), and neither is one's own account, apart from
  * the password (/api/auth/password).
  *
- * <p>A changed role, a reset password or a disabled account ends that
- * account's sessions at their next request (StaleSessionFilter).
+ * <p>A changed role, a reset password or second factor, or a disabled account
+ * ends that account's sessions at their next request (StaleSessionFilter).
  */
 @RestController
 @RequestMapping("/api/admin/accounts")
@@ -57,10 +58,12 @@ public class AccountController {
 
     private final AccountRepository accounts;
     private final Passwords passwords;
+    private final SecondFactorRepository factors;
 
-    public AccountController(AccountRepository accounts, Passwords passwords) {
+    public AccountController(AccountRepository accounts, Passwords passwords, SecondFactorRepository factors) {
         this.accounts = accounts;
         this.passwords = passwords;
+        this.factors = factors;
     }
 
     public record NewAccount(String username, String displayName, String role, String password) {}
@@ -121,6 +124,19 @@ public class AccountController {
             throw new ApiException(HttpStatus.NOT_FOUND, NOT_FOUND);
         }
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * A lost or replaced phone: the account's second factor is removed, its
+     * sessions end, and it sets a new one up at its next sign-in.
+     */
+    @PostMapping("/{username}/second-factor/reset")
+    @ApiResponse(responseCode = "404", description = "No such account",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public Account resetSecondFactor(@PathVariable String username, @Parameter(hidden = true) Authentication auth) {
+        Account target = target(username, auth);
+        factors.reset(auth.getName(), target.username());
+        return accounts.find(target.username()).orElseThrow();
     }
 
     @PostMapping("/{username}/disable")

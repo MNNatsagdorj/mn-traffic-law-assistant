@@ -21,8 +21,9 @@ import java.util.Optional;
 @Repository
 public class AccountRepository {
 
+    /** {@code secondFactorSince}: when its second sign-in factor was set up; null until it is (009). */
     public record Account(String username, String displayName, String role,
-                          OffsetDateTime createdAt, OffsetDateTime disabledAt) {}
+                          OffsetDateTime createdAt, OffsetDateTime disabledAt, OffsetDateTime secondFactorSince) {}
 
     /**
      * @param actorName the actor's display name; null when the change was made
@@ -44,16 +45,20 @@ public class AccountRepository {
     /** Active accounts first, then by role and name. */
     public List<Account> list() {
         return jdbc.sql("""
-                        SELECT username, display_name, role, created_at, disabled_at FROM reviewer
-                        ORDER BY disabled_at IS NOT NULL, role, username
+                        SELECT r.username, r.display_name, r.role, r.created_at, r.disabled_at,
+                               t.enabled_at AS second_factor_since
+                        FROM reviewer r LEFT JOIN staff_totp t ON t.username = r.username
+                        ORDER BY r.disabled_at IS NOT NULL, r.role, r.username
                         """)
                 .query(Account.class).list();
     }
 
     public Optional<Account> find(String username) {
         return jdbc.sql("""
-                        SELECT username, display_name, role, created_at, disabled_at FROM reviewer
-                        WHERE username = :u
+                        SELECT r.username, r.display_name, r.role, r.created_at, r.disabled_at,
+                               t.enabled_at AS second_factor_since
+                        FROM reviewer r LEFT JOIN staff_totp t ON t.username = r.username
+                        WHERE r.username = :u
                         """)
                 .param("u", username).query(Account.class).optional();
     }

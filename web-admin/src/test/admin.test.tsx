@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
-import { fakeServer, QUESTIONS_TEXT } from './fakeServer';
+import { CODE, fakeServer, QUESTIONS_TEXT } from './fakeServer';
 
 const SUPERADMIN = { username: 'boldoo', displayName: 'Болдбаатар', role: 'superadmin', password: 'pw' };
 const OFFICIAL = { username: 'bat', displayName: 'Бат', role: 'official', password: 'pw' };
@@ -26,6 +26,8 @@ function open(path: string) {
 async function signIn(user: ReturnType<typeof userEvent.setup>, username: string) {
   await user.type(await screen.findByLabelText('Нэвтрэх нэр'), username);
   await user.type(screen.getByLabelText('Нууц үг'), 'pw');
+  await user.click(screen.getByRole('button', { name: 'Үргэлжлүүлэх' }));
+  await user.type(await screen.findByLabelText('6 оронтой код'), CODE);
   await user.click(screen.getByRole('button', { name: 'Нэвтрэх' }));
 }
 
@@ -128,6 +130,28 @@ describe('accounts', () => {
     expect(await screen.findByText('Идэвхжүүлсэн')).toBeInTheDocument();
     expect(screen.getByText('Эрх өөрчилсөн')).toBeInTheDocument();
     expect(screen.getByText('Идэвхгүй болгосон')).toBeInTheDocument();
+  });
+
+  it('shows who has a second factor and resets one after a confirmation', async () => {
+    const user = userEvent.setup();
+    open('/admin/accounts');
+    await signIn(user, 'boldoo');
+    await screen.findByRole('cell', { name: 'dev1' });
+    expect(row('bat')).toHaveTextContent('Тохируулсан (');
+    // dev1 has none yet: nothing to reset, set up at the next sign-in
+    expect(row('dev1')).toHaveTextContent('Дараагийн нэвтрэлтээр тохируулна');
+    expect(within(row('dev1')).queryByRole('button', { name: 'dev1 хоёр дахь алхмыг шинэчлэх' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'bat хоёр дахь алхмыг шинэчлэх' }));
+    expect(dialog()).toHaveTextContent('дараагийн нэвтрэлтээр баталгаажуулах аппаа шинээр тохируулна');
+    await user.click(within(dialog()).getByRole('button', { name: 'Шинэчлэх' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('bat-н хоёр дахь алхам шинэчлэгдлээ.');
+    expect(server.posts().at(-1)!.path).toBe('/api/admin/accounts/bat/second-factor/reset');
+    expect(server.posts().at(-1)!.headers['X-CSRF-TOKEN']).toBe('tok-1');
+    await waitFor(() => expect(row('bat')).toHaveTextContent('Дараагийн нэвтрэлтээр тохируулна'));
+
+    await user.click(screen.getByRole('link', { name: 'Бүртгэлийн түүх' }));
+    expect(await screen.findByText('Хоёр дахь алхмыг шинэчилсэн')).toBeInTheDocument();
   });
 });
 

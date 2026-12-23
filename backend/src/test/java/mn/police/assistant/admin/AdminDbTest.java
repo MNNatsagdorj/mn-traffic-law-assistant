@@ -7,6 +7,9 @@ import mn.police.assistant.admin.AccountController.PasswordReset;
 import mn.police.assistant.admin.AccountRepository.Account;
 import mn.police.assistant.admin.AccountRepository.AccountEvent;
 import mn.police.assistant.auth.Passwords;
+import mn.police.assistant.auth.SecondFactorRepository;
+import mn.police.assistant.auth.SecondFactorRepository.Factor;
+import mn.police.assistant.auth.Totp;
 import mn.police.assistant.chat.AnswerContract;
 import mn.police.assistant.chat.AnswerContract.Citation;
 import mn.police.assistant.chat.AnswerContract.Confidence;
@@ -35,6 +38,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -45,9 +49,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The super-admin's side of the admin site against a real schema (008): the
- * account changes and their record, and the question log, written encrypted
- * and read only with a recorded reason. Fixture accounts go in as the owner;
+ * The super-admin's side of the admin site against a real schema (008, 009):
+ * the account changes and their record, the second sign-in factor, and the
+ * question log, written encrypted and read only with a recorded reason. Fixture accounts go in as the owner;
  * everything after runs as the backend's role, traffic_app, in one
  * transaction that is rolled back.
  *
@@ -66,7 +70,8 @@ class AdminDbTest {
     final ObjectMapper json = new ObjectMapper();
     final Passwords passwords = new Passwords(new BCryptPasswordEncoder(4));
     final AccountRepository accounts = new AccountRepository(jdbc);
-    final AccountController admin = new AccountController(accounts, passwords);
+    final SecondFactorRepository factors = new SecondFactorRepository(jdbc);
+    final AccountController admin = new AccountController(accounts, passwords, factors);
     final PiiKeys keys = new PiiKeys(KEY, "t_k1", "");
     final QaLogRepository qaLog = new QaLogRepository(jdbc);
     final QaLogWriter writer = new QaLogWriter(qaLog, keys, json, "test-model");
@@ -191,6 +196,51 @@ class AdminDbTest {
         assertThat(dbRefusal(() -> accounts.create("t_ghost", "t_x", "x", "qa", hash))).contains("not an active account");
         // a super-admin's own password: yes
         assertThat(accounts.setPassword("t_sa", "t_sa", hash)).isTrue();
+    }
+
+    @Test
+    void aSecondFactorIsSetUpOnceUsedOnceAndResetOnlyByASuperAdmin() {
+        String secret = Totp.newSecret();
+        // Set up with the step of the code that proved it: that code is used up.
+        OffsetDateTime since = factors.enroll("t_dev", secret, 100);
+        assertThat(factors.find("t_dev")).get().extracting(Factor::secret, Factor::lastStep)
+                .containsExactly(secret, 100L);
+        assertThat(dbRefusal(() -> factors.enroll("t_dev", Totp.newSecret(), 200))).contains("already has a second factor");
+        assertThat(factors.find("t_dev").orElseThrow().secret()).isEqualTo(secret);
+
+        // One code, one sign-in; an older one is no good either.
+        assertThat(factors.use("t_dev", 100)).isFalse();
+        assertThat(factors.use("t_dev", 101)).isTrue();
+        assertThat(factors.use("t_dev", 101)).isFalse();
+        assertThat(factors.use("t_dev", 99)).isFalse();
+        assertThat(factors.use("t_nobody", 500)).isFalse();
+
+        // The account list says since when; the sign-in reads the same date.
+        assertThat(accounts.find("t_dev").orElseThrow().secondFactorSince()).isEqualTo(since);
+        assertThat(accounts.find("t_off").orElseThrow().secondFactorSince()).isNull();
+
+        // Reset: by an active super-admin, of an account that is not one.
+        assertThat(dbRefusal(() -> factors.reset("t_off", "t_dev"))).contains("not an active super-admin");
+        factors.enroll("t_sa2", Totp.newSecret(), 1);
+        assertThat(dbRefusal(() -> factors.reset("t_sa", "t_sa2"))).contains("reset by the owner in psql");
+        assertThat(statusOf(() -> admin.resetSecondFactor("t_sa", SA))).as("one's own").isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(admin.resetSecondFactor("t_dev", SA).secondFactorSince()).isNull();
+        assertThat(factors.find("t_dev")).isEmpty();
+        assertThat(factors.reset("t_sa", "t_dev")).as("nothing left to reset").isFalse();
+
+        // Recorded under who did it.
+        assertThat(admin.events("t_dev", null, 50)).extracting(e -> e.event() + " " + e.source() + " " + e.actor())
+                .containsExactly("second_factor_reset admin t_sa", "second_factor_set admin t_dev", "created db traffic");
+
+        // Only through the functions: the backend's role reads and moves last_step, nothing else.
+        assertThat(dbRefusal(() -> jdbc.sql("INSERT INTO staff_totp (username, secret) VALUES ('t_off', :s)")
+                .param("s", Totp.newSecret()).update())).contains("permission denied");
+        assertThat(dbRefusal(() -> jdbc.sql("UPDATE staff_totp SET secret = :s WHERE username = 't_sa2'")
+                .param("s", Totp.newSecret()).update())).contains("permission denied");
+        assertThat(dbRefusal(() -> jdbc.sql("DELETE FROM staff_totp WHERE username = 't_sa2'").update()))
+                .contains("permission denied");
+        assertThat(dbRefusal(() -> factors.enroll("t_ghost", Totp.newSecret(), 1))).contains("not an active account");
+        assertThat(dbRefusal(() -> factors.enroll("t_off", "not a secret", 1))).contains("staff_totp_secret_check");
     }
 
     String dbRefusal(Runnable action) {

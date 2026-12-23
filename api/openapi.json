@@ -418,6 +418,62 @@
         "tags" : [ "account-controller" ]
       }
     },
+    "/api/admin/accounts/{username}/second-factor/reset" : {
+      "post" : {
+        "operationId" : "resetSecondFactor",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "username",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "A field is missing or malformed"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Account"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not a super-admin, a super-admin's or one's own account, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such account"
+          }
+        },
+        "tags" : [ "account-controller" ]
+      }
+    },
     "/api/admin/questions" : {
       "get" : {
         "operationId" : "list_1",
@@ -615,15 +671,15 @@
           "required" : true
         },
         "responses" : {
-          "204" : {
+          "200" : {
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiError"
+                  "$ref" : "#/components/schemas/LoginStep"
                 }
               }
             },
-            "description" : "Signed in; read /me again for the new token"
+            "description" : "Password right; send a code to /second-factor within five minutes"
           },
           "401" : {
             "content" : {
@@ -639,7 +695,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiError"
+                  "type" : "object"
                 }
               }
             },
@@ -741,6 +797,74 @@
               }
             },
             "description" : "Too many wrong current passwords"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/api/auth/second-factor" : {
+      "post" : {
+        "operationId" : "secondFactor",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SecondFactor"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "204" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Signed in; read /me again for the new token"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Wrong code; another may be tried"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Missing or stale CSRF token"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No password step in the last five minutes, or the account changed since: start again with /login"
+          },
+          "429" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Too many wrong codes; Retry-After says when to retry"
           }
         },
         "tags" : [ "auth-controller" ]
@@ -1321,11 +1445,15 @@
           "role" : {
             "type" : [ "string", "null" ]
           },
+          "secondFactorSince" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
           "username" : {
             "type" : [ "string", "null" ]
           }
         },
-        "required" : [ "createdAt", "disabledAt", "displayName", "role", "username" ]
+        "required" : [ "createdAt", "disabledAt", "displayName", "role", "secondFactorSince", "username" ]
       },
       "AccountChange" : {
         "type" : "object",
@@ -1681,6 +1809,21 @@
             "type" : [ "string", "null" ]
           }
         }
+      },
+      "LoginStep" : {
+        "type" : "object",
+        "properties" : {
+          "next" : {
+            "type" : [ "string", "null" ]
+          },
+          "otpauthUri" : {
+            "type" : [ "string", "null" ]
+          },
+          "secret" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "next", "otpauthUri", "secret" ]
       },
       "Me" : {
         "type" : "object",
@@ -2047,6 +2190,14 @@
           }
         },
         "required" : [ "confiscation", "detentionDaysMax", "detentionDaysMin", "licenceDeprived", "licenceMonthsMax", "licenceMonthsMin", "mnt", "part", "subject", "units", "verified" ]
+      },
+      "SecondFactor" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : [ "string", "null" ]
+          }
+        }
       },
       "ServerSentEventObject" : { }
     }

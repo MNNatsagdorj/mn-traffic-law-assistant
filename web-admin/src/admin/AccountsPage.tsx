@@ -1,6 +1,6 @@
 // The review desk's accounts. A super-admin creates qa and official accounts,
-// renames them, changes their role, resets a password, disables and enables
-// them. Super-admin accounts, one's own included, are changed in psql only
+// renames them, changes their role, resets a password or the second sign-in
+// factor (a lost phone), disables and enables them. Super-admin accounts, one's own included, are changed in psql only
 // (008_admin.sql); one's own password from the header.
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api/client';
@@ -15,6 +15,7 @@ type Open =
   | { kind: 'edit'; account: api.Account }
   | { kind: 'password'; account: api.Account }
   | { kind: 'disable'; account: api.Account }
+  | { kind: 'factor'; account: api.Account }
   | null;
 
 export function AccountsPage() {
@@ -71,6 +72,7 @@ export function AccountsPage() {
                 <th className="font-medium px-4 py-2.5">Нэр</th>
                 <th className="font-medium px-4 py-2.5">Эрх</th>
                 <th className="font-medium px-4 py-2.5">Төлөв</th>
+                <th className="font-medium px-4 py-2.5">Хоёр дахь алхам</th>
                 <th className="px-4 py-2.5"><span className="sr-only">Үйлдэл</span></th>
               </tr>
             </thead>
@@ -83,6 +85,9 @@ export function AccountsPage() {
                   <td className="px-4 py-2.5 whitespace-nowrap">
                     {a.disabledAt ? `Идэвхгүй (${when(a.disabledAt)})` : 'Идэвхтэй'}
                   </td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {a.secondFactorSince ? `Тохируулсан (${when(a.secondFactorSince)})` : 'Дараагийн нэвтрэлтээр тохируулна'}
+                  </td>
                   <td className="px-4 py-2 text-right whitespace-nowrap">
                     {managed(a) ? (
                       <span className="inline-flex gap-1.5">
@@ -91,6 +96,10 @@ export function AccountsPage() {
                         {!a.disabledAt && (
                           <button type="button" className={BUTTON} onClick={() => setOpen({ kind: 'password', account: a })}
                                   aria-label={`${a.username} нууц үг шинэчлэх`}>Нууц үг</button>
+                        )}
+                        {a.secondFactorSince && !a.disabledAt && (
+                          <button type="button" className={BUTTON} onClick={() => setOpen({ kind: 'factor', account: a })}
+                                  aria-label={`${a.username} хоёр дахь алхмыг шинэчлэх`}>Хоёр дахь алхам</button>
                         )}
                         {a.disabledAt
                           ? <button type="button" className={BUTTON} onClick={() => void enable(a)}
@@ -108,16 +117,17 @@ export function AccountsPage() {
                 </tr>
               ))}
               {list?.length === 0 && (
-                <tr><td colSpan={5} className="px-4 py-3 text-muted">Бүртгэл байхгүй байна.</td></tr>
+                <tr><td colSpan={6} className="px-4 py-3 text-muted">Бүртгэл байхгүй байна.</td></tr>
               )}
               {!list && !error && (
-                <tr><td colSpan={5} className="px-4 py-3 text-muted">Ачаалж байна…</td></tr>
+                <tr><td colSpan={6} className="px-4 py-3 text-muted">Ачаалж байна…</td></tr>
               )}
             </tbody>
           </table>
         </div>
         <p className="mt-3 text-[11.5px] text-muted leading-relaxed">
-          Эрх, нууц үг өөрчлөгдсөн эсвэл идэвхгүй болсон бүртгэлийн нэвтрэлт дараагийн хүсэлтээр дуусна.
+          Эрх, нууц үг, хоёр дахь алхам өөрчлөгдсөн эсвэл идэвхгүй болсон бүртгэлийн нэвтрэлт дараагийн хүсэлтээр
+          дуусна. Бүх ажилтан нууц үгийн дараа баталгаажуулах аппын кодоор нэвтэрнэ.
           Супер админ бүртгэлийг зөвхөн өгөгдлийн сангаас (psql) үүсгэж, өөрчилнө.
         </p>
       </section>
@@ -126,6 +136,7 @@ export function AccountsPage() {
       {open?.kind === 'edit' && <EditDialog account={open.account} onDone={done} onCancel={() => setOpen(null)} />}
       {open?.kind === 'password' && <ResetDialog account={open.account} onDone={done} onCancel={() => setOpen(null)} />}
       {open?.kind === 'disable' && <DisableDialog account={open.account} onDone={done} onCancel={() => setOpen(null)} />}
+      {open?.kind === 'factor' && <FactorDialog account={open.account} onDone={done} onCancel={() => setOpen(null)} />}
     </>
   );
 }
@@ -242,5 +253,18 @@ function DisableDialog({ account, onDone, onCancel }: DialogProps & { account: a
             onCancel={onCancel}
             description={`${account.displayName} нэвтэрч чадахгүй болж, одоогийн нэвтрэлт нь дуусна. `
               + 'Өмнө гаргасан шийдвэрүүд нь түүхэнд хэвээр үлдэнэ. Дараа нь дахин идэвхжүүлж болно.'} />
+  );
+}
+
+function FactorDialog({ account, onDone, onCancel }: DialogProps & { account: api.Account }) {
+  const { busy, error, run } = useSubmit(onDone);
+  return (
+    <Dialog title={`${account.username}-н хоёр дахь алхмыг шинэчлэх үү?`} danger
+            submitLabel={busy ? 'Хадгалж байна…' : 'Шинэчлэх'} busy={busy} error={error}
+            onSubmit={() => void run(() => api.resetSecondFactor(account.username!),
+              `${account.username}-н хоёр дахь алхам шинэчлэгдлээ.`)}
+            onCancel={onCancel}
+            description={`Утсаа гээсэн, сольсон үед. ${account.displayName}-н одоогийн нэвтрэлт дуусч, дараагийн `
+              + 'нэвтрэлтээр баталгаажуулах аппаа шинээр тохируулна. Хүсэлт тухайн хүнээс ирснийг биечлэн шалгана уу.'} />
   );
 }

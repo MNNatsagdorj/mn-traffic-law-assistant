@@ -8,7 +8,10 @@ interface Auth {
   notice: string | null;
   /** set when /api/auth/me itself failed (backend down) */
   error: string | null;
-  signIn(username: string, password: string): Promise<void>;
+  /** The password; resolves with what the second step needs. */
+  signIn(username: string, password: string): Promise<api.LoginStep>;
+  /** The code from the authenticator app; signed in when it resolves. */
+  confirm(code: string): Promise<void>;
   signOut(): Promise<void>;
   retry(): void;
 }
@@ -47,7 +50,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(async (username: string, password: string) => {
-    const m = await api.login(username, password);
+    const step = await api.login(username, password);
+    setNotice(null);
+    return step;
+  }, []);
+
+  const confirm = useCallback(async (code: string) => {
+    const m = await api.secondFactor(code);
     setNotice(null);
     setMe(m);
   }, []);
@@ -65,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt(n => n + 1), []);
 
   return (
-    <AuthContext.Provider value={{ me, notice, error, signIn, signOut, retry }}>
+    <AuthContext.Provider value={{ me, notice, error, signIn, confirm, signOut, retry }}>
       {children}
     </AuthContext.Provider>
   );

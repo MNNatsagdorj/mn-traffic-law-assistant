@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -34,8 +35,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -61,7 +68,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * role, the citizen chat is open, anything else is shut. Requests carry the
  * session and the CSRF token the way the site does: the token comes from
  * /api/auth/me, never from a test helper, except where a test is about the
- * role check rather than the token.
+ * role check rather than the token. Every sign-in takes the password and then
+ * a code from the account's authenticator app (009_second_factor.sql); the
+ * factors live in a map standing in for staff_totp.
  */
 @WebMvcTest(controllers = {AuthController.class, ReviewController.class, ChatController.class,
         AccountController.class, QaLogController.class, LawController.class, LawBookController.class})
@@ -79,6 +88,7 @@ class SecurityTest {
     @MockitoBean PiiKeys keys;
     @MockitoBean LawRepository laws;
     @MockitoBean LawBooks books;
+    @MockitoBean SecondFactorRepository factors;
 
     static final String PASSWORD = "correct horse battery staple";
     static final String APPROVE = "{\"kind\":\"penalty\",\"rowId\":1,\"action\":\"approve\"}";
@@ -88,6 +98,17 @@ class SecurityTest {
     volatile String devHash;
     volatile String devRole;
 
+    /** staff_totp: each account's secret, when it was set up, the last step used. */
+    final Map<String, SecondFactorRepository.Factor> stored = new ConcurrentHashMap<>();
+    static final String DEV_SECRET = Totp.newSecret();
+    static final String SA_SECRET = Totp.newSecret();
+    static final OffsetDateTime SET_UP = OffsetDateTime.of(2026, 12, 23, 1, 0, 0, 0, ZoneOffset.UTC);
+
+    Instant since(String username) {
+        SecondFactorRepository.Factor f = stored.get(username);
+        return f == null ? null : f.enabledAt().toInstant();
+    }
+
     @BeforeEach
     void accounts() {
         counter.clear();
@@ -96,8 +117,48 @@ class SecurityTest {
         devRole = "qa";
         doThrow(new UsernameNotFoundException("no active reviewer")).when(reviewers).loadUserByUsername(anyString());
         // A new object per call, as from the database: sign-in erases the password of the one it gets.
-        doAnswer(inv -> new StaffUser("t_dev", devHash, devRole, "Dev Name")).when(reviewers).loadUserByUsername("t_dev");
-        doAnswer(inv -> new StaffUser("t_sa", hash, "superadmin", "SA Name")).when(reviewers).loadUserByUsername("t_sa");
+        doAnswer(inv -> new StaffUser("t_dev", devHash, devRole, "Dev Name", since("t_dev")))
+                .when(reviewers).loadUserByUsername("t_dev");
+        doAnswer(inv -> new StaffUser("t_sa", hash, "superadmin", "SA Name", since("t_sa")))
+                .when(reviewers).loadUserByUsername("t_sa");
+
+        stored.clear();
+        stored.put("t_dev", new SecondFactorRepository.Factor(DEV_SECRET, SET_UP, 0));
+        stored.put("t_sa", new SecondFactorRepository.Factor(SA_SECRET, SET_UP, 0));
+        doAnswer(inv -> Optional.ofNullable(stored.get((String) inv.getArgument(0))))
+                .when(factors).find(anyString());
+        doAnswer(inv -> {
+            String u = inv.getArgument(0);
+            long step = inv.getArgument(1);
+            SecondFactorRepository.Factor f = stored.get(u);
+            if (f == null || f.lastStep() >= step) return false;
+            stored.put(u, new SecondFactorRepository.Factor(f.secret(), f.enabledAt(), step));
+            return true;
+        }).when(factors).use(anyString(), org.mockito.ArgumentMatchers.anyLong());
+        doAnswer(inv -> {
+            String u = inv.getArgument(0);
+            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+            if (stored.putIfAbsent(u, new SecondFactorRepository.Factor(inv.getArgument(1), now,
+                    inv.getArgument(2))) != null) {
+                throw new DuplicateKeyException("already has a second factor");
+            }
+            return now;
+        }).when(factors).enroll(anyString(), anyString(), org.mockito.ArgumentMatchers.anyLong());
+        doAnswer(inv -> stored.remove((String) inv.getArgument(1)) != null)
+                .when(factors).reset(anyString(), anyString());
+    }
+
+    static String secretOf(String username) {
+        return username.equals("t_sa") ? SA_SECRET : DEV_SECRET;
+    }
+
+    /** The code the account's app shows now. */
+    static String codeNow(String secret) {
+        return Totp.code(secret, Totp.step(Instant.now()));
+    }
+
+    static String code(String code) {
+        return "{\"code\":\"" + code + "\"}";
     }
 
     /** Header name and token, as the site reads them. */
@@ -127,9 +188,15 @@ class SecurityTest {
         return "{\"current\":\"" + current + "\",\"next\":\"" + next + "\"}";
     }
 
+    /** Password, then the code; as if the last code was used half a minute ago, so this one is new. */
     MockHttpSession signIn(String username) throws Exception {
         var session = new MockHttpSession();
         mvc.perform(postJson("/api/auth/login", login(username, PASSWORD), session, csrfOf(me(session))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.next").value("code"));
+        SecondFactorRepository.Factor f = stored.get(username);
+        stored.put(username, new SecondFactorRepository.Factor(f.secret(), f.enabledAt(), 0));
+        mvc.perform(postJson("/api/auth/second-factor", code(codeNow(f.secret())), session, csrfOf(me(session))))
                 .andExpect(status().isNoContent());
         return session;
     }
@@ -147,11 +214,26 @@ class SecurityTest {
 
         // Name case and spaces are ignored, as they are at /api/auth/login.
         mvc.perform(postJson("/api/auth/login", login("  T_Dev ", PASSWORD), session, before))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.next").value("code"))
+                .andExpect(jsonPath("$.secret").doesNotExist());
+        assertThat(session.getId()).as("a new session id after the password").isNotEqualTo(anonymousId);
+        String halfwayId = session.getId();
+
+        // The password alone signs nothing in.
+        JsonNode halfway = me(session);
+        assertThat(halfway.get("authenticated").asBoolean()).isFalse();
+        mvc.perform(get("/api/review/queue").session(session)).andExpect(status().isUnauthorized());
+        // The token from before the password no longer works.
+        mvc.perform(postJson("/api/auth/second-factor", code(codeNow(DEV_SECRET)), session, before))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(postJson("/api/auth/second-factor", code(codeNow(DEV_SECRET)), session, csrfOf(halfway)))
                 .andExpect(status().isNoContent());
-        assertThat(session.getId()).as("a new session id at sign-in").isNotEqualTo(anonymousId);
+        assertThat(session.getId()).as("a new session id at sign-in").isNotEqualTo(halfwayId);
 
         // The token from before sign-in no longer works.
-        mvc.perform(postJson("/api/review/decide", APPROVE, session, before))
+        mvc.perform(postJson("/api/review/decide", APPROVE, session, csrfOf(halfway)))
                 .andExpect(status().isForbidden());
 
         JsonNode signedIn = me(session);
@@ -429,5 +511,213 @@ class SecurityTest {
         // this session goes on; one signed in before the change would not
         assertThat(me(session).get("authenticated").asBoolean()).isTrue();
         mvc.perform(get("/api/review/progress").session(session)).andExpect(status().isOk());
+    }
+
+    // ---------------------------------------------------------------- second factor
+
+    /** The password step, from an address; returns the session waiting for its code. */
+    MockHttpSession password(String username, String address) throws Exception {
+        var session = new MockHttpSession();
+        mvc.perform(postJson("/api/auth/login", login(username, PASSWORD), session, csrfOf(me(session)))
+                        .with(r -> { r.setRemoteAddr(address); return r; }))
+                .andExpect(status().isOk());
+        return session;
+    }
+
+    org.springframework.test.web.servlet.ResultActions sendCode(MockHttpSession session, String code, String address)
+            throws Exception {
+        return mvc.perform(postJson("/api/auth/second-factor", code(code), session, csrfOf(me(session)))
+                .with(r -> { r.setRemoteAddr(address); return r; }));
+    }
+
+    /** A six-digit code that is not the one the app shows. */
+    static String wrongCode(String secret) {
+        String right = codeNow(secret);
+        return right.equals("000000") ? "111111" : "000000";
+    }
+
+    @Test
+    void aWrongCodeSignsNothingIn() throws Exception {
+        var session = password("t_dev", "127.0.0.1");
+        for (String c : new String[]{wrongCode(DEV_SECRET), "12345", "abcdef", ""}) {
+            sendCode(session, c, "127.0.0.1")
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message").value(AuthController.WRONG_CODE));
+        }
+        assertThat(me(session).get("authenticated").asBoolean()).isFalse();
+        // The other account's code is no code for this one.
+        String other = codeNow(SA_SECRET);
+        if (!other.equals(codeNow(DEV_SECRET))) {
+            sendCode(session, other, "127.0.0.1")
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message").value(AuthController.WRONG_CODE));
+        }
+        assertThat(me(session).get("authenticated").asBoolean()).isFalse();
+    }
+
+    @Test
+    void noCodeIsCheckedWithoutThePasswordFirst() throws Exception {
+        var session = new MockHttpSession();
+        mvc.perform(postJson("/api/auth/second-factor", code(codeNow(DEV_SECRET)), session, csrfOf(me(session))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(AuthController.START_AGAIN));
+        verify(factors, never()).use(anyString(), org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void thePasswordWaitsFiveMinutesForItsCode() throws Exception {
+        var session = password("t_dev", "127.0.0.1");
+        var pending = (AuthController.PendingSignIn) session.getAttribute(AuthController.PENDING);
+        session.setAttribute(AuthController.PENDING, new AuthController.PendingSignIn(pending.username(),
+                pending.passwordStamp(), null, Instant.now().minus(AuthController.PENDING_FOR).minusSeconds(1)));
+        sendCode(session, codeNow(DEV_SECRET), "127.0.0.1")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(AuthController.START_AGAIN));
+        // and it is gone: the next code finds nothing to finish
+        sendCode(session, codeNow(DEV_SECRET), "127.0.0.1").andExpect(status().isConflict());
+        assertThat(me(session).get("authenticated").asBoolean()).isFalse();
+    }
+
+    @Test
+    void aCodeSignsInOnce() throws Exception {
+        String now = codeNow(DEV_SECRET);
+        var first = password("t_dev", "127.0.0.1");
+        sendCode(first, now, "127.0.0.1").andExpect(status().isNoContent());
+        // The same code again, as someone who watched it typed would.
+        var second = password("t_dev", "127.0.0.2");
+        sendCode(second, now, "127.0.0.2")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value(AuthController.WRONG_CODE));
+        assertThat(me(second).get("authenticated").asBoolean()).isFalse();
+    }
+
+    @Test
+    void wrongCodesAreLimitedPerAccountFromEveryAddress() throws Exception {
+        // four from each of two addresses and two from a third: ten for the account
+        int sent = 0;
+        for (String address : new String[]{"10.0.0.1", "10.0.0.2", "10.0.0.3"}) {
+            var session = password("t_dev", address);
+            for (int i = 0; i < 4 && sent < 10; i++, sent++) {
+                sendCode(session, wrongCode(DEV_SECRET), address).andExpect(status().isUnauthorized());
+            }
+        }
+        var session = password("t_dev", "10.0.0.4");
+        sendCode(session, codeNow(DEV_SECRET), "10.0.0.4")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value(LoginThrottle.TOO_MANY));
+        // another account is not blocked by them
+        signIn("t_sa");
+    }
+
+    @Test
+    void aRightPasswordDoesNotClearTheCountOfWrongCodes() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            var session = password("t_dev", "127.0.0.1");
+            sendCode(session, wrongCode(DEV_SECRET), "127.0.0.1").andExpect(status().isUnauthorized());
+        }
+        // five failures for the name from this address: now even the password is not checked
+        var session = new MockHttpSession();
+        mvc.perform(postJson("/api/auth/login", login("t_dev", PASSWORD), session, csrfOf(me(session))))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void aPasswordChangedBetweenTheTwoStepsMeansStartingAgain() throws Exception {
+        var session = password("t_dev", "127.0.0.1");
+        devHash = new BCryptPasswordEncoder().encode("reset by the super-admin");
+        sendCode(session, codeNow(DEV_SECRET), "127.0.0.1")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(AuthController.START_AGAIN));
+        assertThat(me(session).get("authenticated").asBoolean()).isFalse();
+    }
+
+    @Test
+    void anAccountWithoutAFactorSetsOneUpWithItsFirstCode() throws Exception {
+        stored.remove("t_dev");
+        var session = new MockHttpSession();
+        String body = mvc.perform(postJson("/api/auth/login", login("t_dev", PASSWORD), session, csrfOf(me(session))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.next").value("setup"))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode step = json.readTree(body);
+        String secret = step.get("secret").asText();
+        assertThat(secret).matches("[A-Z2-7]{32}");
+        assertThat(step.get("otpauthUri").asText())
+                .startsWith("otpauth://totp/")
+                .contains(":t_dev?secret=" + secret + "&issuer=")
+                .endsWith("&algorithm=SHA1&digits=6&period=30");
+
+        // A wrong code stores nothing.
+        sendCode(session, wrongCode(secret), "127.0.0.1").andExpect(status().isUnauthorized());
+        assertThat(stored).doesNotContainKey("t_dev");
+
+        sendCode(session, codeNow(secret), "127.0.0.1").andExpect(status().isNoContent());
+        assertThat(stored.get("t_dev").secret()).isEqualTo(secret);
+        assertThat(me(session).get("authenticated").asBoolean()).isTrue();
+        mvc.perform(get("/api/review/progress").session(session)).andExpect(status().isOk());
+
+        // From now on the password is followed by a code, and no new secret is shown.
+        var again = new MockHttpSession();
+        mvc.perform(postJson("/api/auth/login", login("t_dev", PASSWORD), again, csrfOf(me(again))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.next").value("code"))
+                .andExpect(jsonPath("$.secret").doesNotExist());
+    }
+
+    @Test
+    void aSessionEndsWhenItsSecondFactorIsResetOrSetUpAnew() throws Exception {
+        var session = signIn("t_dev");
+        mvc.perform(get("/api/review/progress").session(session)).andExpect(status().isOk());
+        stored.remove("t_dev");
+        mvc.perform(get("/api/review/progress").session(session)).andExpect(status().isUnauthorized());
+
+        stored.put("t_dev", new SecondFactorRepository.Factor(DEV_SECRET, SET_UP, 0));
+        session = signIn("t_dev");
+        stored.put("t_dev", new SecondFactorRepository.Factor(DEV_SECRET, SET_UP.plusDays(1), 0));
+        mvc.perform(get("/api/review/progress").session(session)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aSessionSignedInWithoutASecondFactorIsNoLongerSignedIn() throws Exception {
+        // As a session saved before 009: the same account, no factor date.
+        var session = signIn("t_dev");
+        var context = (org.springframework.security.core.context.SecurityContext) session.getAttribute(
+                org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        StaffUser old = new StaffUser("t_dev", devHash, devRole, "Dev Name", null);
+        context.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+                .authenticated(old, null, old.getAuthorities()));
+        mvc.perform(get("/api/review/progress").session(session)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aSuperAdminResetsAnotherAccountsSecondFactorButNotTheirOwn() throws Exception {
+        when(accounts.find("t_dev")).thenReturn(Optional.of(new AccountRepository.Account("t_dev", "Dev Name", "qa",
+                SET_UP, null, null)));
+        when(accounts.find("t_sa")).thenReturn(Optional.of(new AccountRepository.Account("t_sa", "SA Name",
+                "superadmin", SET_UP, null, SET_UP)));
+        var dev = signIn("t_dev");
+        var session = signIn("t_sa");
+        Csrf c = csrfOf(me(session));
+
+        mvc.perform(postJson("/api/admin/accounts/t_dev/second-factor/reset", "", session, null))
+                .andExpect(status().isForbidden());
+        mvc.perform(postJson("/api/admin/accounts/t_dev/second-factor/reset", "", session, c))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("t_dev"));
+        verify(factors).reset("t_sa", "t_dev");
+        // t_dev's session is over; t_dev sets a new factor up at the next sign-in.
+        mvc.perform(get("/api/review/progress").session(dev)).andExpect(status().isUnauthorized());
+
+        mvc.perform(postJson("/api/admin/accounts/t_sa/second-factor/reset", "", session, c))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(
+                        "Өөрийн бүртгэлийг энд өөрчлөхгүй. Нууц үгээ дээд хэсгийн цэснээс солино."));
+        verify(factors, never()).reset("t_sa", "t_sa");
+
+        // a reviewer may not reset anyone's
+        stored.put("t_dev", new SecondFactorRepository.Factor(DEV_SECRET, SET_UP, 0));
+        var reviewer = signIn("t_dev");
+        mvc.perform(postJson("/api/admin/accounts/t_sa/second-factor/reset", "", reviewer, csrfOf(me(reviewer))))
+                .andExpect(status().isForbidden());
     }
 }

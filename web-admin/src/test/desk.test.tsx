@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
-import { fakeServer } from './fakeServer';
+import { CODE, fakeServer, SECRET, START_AGAIN, WRONG_CODE } from './fakeServer';
 
 let server: ReturnType<typeof fakeServer>;
 
@@ -21,10 +21,22 @@ function open(path = '/review') {
   return render(<MemoryRouter initialEntries={[path]}><AppRoutes /></MemoryRouter>);
 }
 
-async function signIn(user: ReturnType<typeof userEvent.setup>, password = 'pw') {
+/** The password step only. */
+async function password(user: ReturnType<typeof userEvent.setup>, pw = 'pw') {
   await user.type(await screen.findByLabelText('Нэвтрэх нэр'), 'bat');
-  await user.type(screen.getByLabelText('Нууц үг'), password);
+  await user.type(screen.getByLabelText('Нууц үг'), pw);
+  await user.click(screen.getByRole('button', { name: 'Үргэлжлүүлэх' }));
+}
+
+/** The code step. */
+async function code(user: ReturnType<typeof userEvent.setup>, value = CODE) {
+  await user.type(await screen.findByLabelText('6 оронтой код'), value);
   await user.click(screen.getByRole('button', { name: 'Нэвтрэх' }));
+}
+
+async function signIn(user: ReturnType<typeof userEvent.setup>, pw = 'pw') {
+  await password(user, pw);
+  if (pw === 'pw') await code(user);
 }
 
 const count = () => screen.getByTestId('count').textContent;
@@ -49,11 +61,67 @@ describe('sign-in', () => {
     await signIn(user);
     expect(await screen.findByTestId('who')).toHaveTextContent('Бат (bat)');
     expect(screen.getByTestId('stage')).toHaveTextContent('Хууль зүйн баталгаа');
-    // the login carried the anonymous token; after it the site re-read /me
+    // the login carried the anonymous token; after it the site re-read /me,
+    // and the code went with the token of the session the password made
     const login = server.posts().find(c => c.path === '/api/auth/login')!;
     expect(login.headers['X-CSRF-TOKEN']).toBe('tok-anon');
+    const second = server.posts().find(c => c.path === '/api/auth/second-factor')!;
+    expect(second.headers['X-CSRF-TOKEN']).toBe('tok-pw');
+    expect(second.body).toEqual({ code: CODE });
     await waitFor(() => expect(count()).toBe('1 / 3'));
     expect(screen.getByTestId('counts')).toHaveTextContent('Хүлээгдэж буй 10');
+  });
+
+  it('asks for the code after the password and signs in only with the right one', async () => {
+    const user = userEvent.setup();
+    open('/review');
+    await password(user);
+    expect(await screen.findByRole('form', { name: 'Баталгаажуулах код' })).toBeInTheDocument();
+    expect(screen.queryByTestId('qr')).toBeNull();
+    expect(server.gets('/api/review/').length).toBe(0);
+
+    await code(user, '000000');
+    expect(await screen.findByRole('alert')).toHaveTextContent(WRONG_CODE);
+    expect(screen.getByLabelText('6 оронтой код')).toHaveValue('');
+    expect(screen.queryByTestId('who')).toBeNull();
+
+    // letters are not typed into the field; a space between the halves is fine
+    await code(user, '12a3 456');
+    expect(await screen.findByTestId('who')).toHaveTextContent('Бат (bat)');
+    expect(server.posts().at(-1)!.body).toEqual({ code: '123 456' });
+  });
+
+  it('sets the authenticator app up at the first sign-in, from a QR code or the key as text', async () => {
+    server = fakeServer({ username: 'bat', displayName: 'Бат', role: 'official', password: 'pw', enrolled: false });
+    vi.stubGlobal('fetch', server.fetch);
+    const user = userEvent.setup();
+    open('/review');
+    await password(user);
+    expect(await screen.findByRole('heading', { name: 'Хоёр дахь алхмыг тохируулах' })).toBeInTheDocument();
+    const qr = screen.getByRole('img', { name: 'Баталгаажуулах аппад уншуулах QR код' });
+    expect(qr.querySelector('path')!.getAttribute('d')).toMatch(/^M\d+ \d+h1v1h-1z/);
+    expect(screen.getByTestId('secret')).toHaveTextContent(SECRET.replace(/(.{4})(?=.)/g, '$1 '));
+    await code(user);
+    expect(await screen.findByTestId('who')).toHaveTextContent('Бат (bat)');
+    expect(server.enrolled).toBe(true);
+  });
+
+  it('goes back to the password when the code came too late', async () => {
+    const user = userEvent.setup();
+    open('/review');
+    await password(user);
+    await screen.findByRole('form', { name: 'Баталгаажуулах код' });
+    server.pending = false;   // five minutes went by
+    await code(user);
+    expect(await screen.findByRole('form', { name: 'Нэвтрэх' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(START_AGAIN);
+
+    // the name is kept; "Буцах" goes back by hand
+    expect(screen.getByLabelText('Нэвтрэх нэр')).toHaveValue('bat');
+    await user.clear(screen.getByLabelText('Нэвтрэх нэр'));
+    await password(user);
+    await user.click(await screen.findByRole('button', { name: 'Буцах' }));
+    expect(screen.getByRole('form', { name: 'Нэвтрэх' })).toBeInTheDocument();
   });
 
   it('signs out to the sign-in screen', async () => {
