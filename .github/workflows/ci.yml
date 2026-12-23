@@ -1,9 +1,9 @@
-# Runs on GitHub's machines at every push: the backend's tests that need no
-# database, and for each site its install, tests, type check and build.
+# Runs on GitHub's machines at every push: the backend's tests, against a
+# database built here from the repository, and for each site its install,
+# tests, type check and build.
 #
-# Left out, because a plain runner has neither: the *DbTest classes, which
-# need Postgres with the laws loaded (IT_DB_URL), and the tests that need TEI
-# or the model (IT_TEI_URL, IT_LLM_URL). Here they are skipped, not failed;
+# Left out, because a plain runner has neither TEI nor the model: the tests
+# that need them (IT_TEI_URL, IT_LLM_URL). Here they are skipped, not failed;
 # run them on a PC with the stack up, as the README shows (mvn test).
 name: CI
 
@@ -27,9 +27,25 @@ jobs:
     name: Backend tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: backend
+    services:
+      # docker-compose.yml's db, empty: the steps below put in the schema and
+      # the laws, as the README's "Running the stack" does by hand. It is
+      # thrown away with the runner, so the compose default password will do;
+      # the *DbTest classes sign in with it.
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: traffic
+          POSTGRES_USER: traffic
+          POSTGRES_PASSWORD: traffic
+        ports: ['5432:5432']
+        # Asked over TCP: the socket answers while the image is still
+        # initialising and about to restart.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U traffic -d traffic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,8 +56,59 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # init.sql, then the numbered files in order: a new 009_*.sql is picked
+      # up without a change here.
+      - name: Schema
+        env:
+          DB: ${{ job.services.db.id }}
+        run: |
+          for f in init.sql 0[0-9][0-9]_*.sql; do
+            echo "$f"
+            docker exec -i "$DB" psql -q -v ON_ERROR_STOP=1 -U traffic -d traffic < "$f"
+          done
+
+      # The committed corpus, parsed as on a PC, minus the embedding.
+      - name: Laws, penalties and deadlines
+        env:
+          PG_DSN: postgresql://traffic:traffic@localhost:5432/traffic
+        run: |
+          pip install -q "psycopg[binary]" requests
+          python embed_load.py --corpus corpus.jsonl --skip-embed
+
+      # No embedding model runs here, so every chunk gets a stand-in vector.
+      # ChatFlowDbTest does the same for the question (a fixed vector, all
+      # coordinates equal). It needs the search to return something: first
+      # the article its scripted conversation is about (zorchil 14.7), and
+      # never zorchil:14.8, its example of an article nobody retrieved. The
+      # vectors are (n, 1, 1, ...), n counting up in that order, so chunk 1
+      # is parallel to the question and each next one a little further: the
+      # ranking is the same on every run. How good retrieval is, is
+      # RetrievalBenchmarkTest's question, and needs the real vectors.
+      - name: Stand-in vectors
+        env:
+          DB: ${{ job.services.db.id }}
+        run: |
+          docker exec -i "$DB" psql -q -v ON_ERROR_STOP=1 -U traffic -d traffic <<'SQL'
+          UPDATE chunk c SET embedding = v.e
+          FROM (SELECT chunk_id,
+                       (ARRAY[row_number() OVER (
+                            ORDER BY (law_id = 'zorchil' AND article = '14.7') DESC, chunk_id)]::real[]
+                        || array_fill(1::real, ARRAY[1023]))::vector AS e
+                FROM chunk) v
+          WHERE v.chunk_id = c.chunk_id;
+          SQL
+
       # Maven comes with the runner image; the project has no wrapper.
+      # IT_DB_URL switches the *DbTest classes on. Redis is not started: no
+      # test needs it (rate limits fall back to memory, with a warning).
       - name: Test
+        working-directory: backend
+        env:
+          IT_DB_URL: jdbc:postgresql://localhost:5432/traffic
         run: mvn -B -ntp test
 
   web:
