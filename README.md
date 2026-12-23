@@ -178,9 +178,10 @@ every reading (Үзсэн тэмдэглэл).
 
 ### Admin site
 
-One backend serves two separate sites: the citizen site (`/api/chat`, no
-login; not built yet) and the admin site in `web-admin/` (`/api/auth`,
-`/api/review` for the two review roles, `/api/admin` for the super-admin).
+One backend serves two separate sites: the citizen site in `web-citizen/`
+(`/api/chat`, `/api/laws`, no login; see "Citizen site") and the admin site in
+`web-admin/` (`/api/auth`, `/api/review` for the two review roles,
+`/api/admin` for the super-admin).
 Every other path is refused, including the old `review.html`, which the admin
 site replaces. Each account lands on its own pages: reviewers on the desk,
 a super-admin on accounts (Бүртгэл, Бүртгэлийн түүх) and the question log
@@ -221,6 +222,49 @@ instance; while redis is down each instance counts in memory. The address is
 
 `npm run build` writes static files to `web-admin/dist/` for the proxy to
 serve; a deep link such as `/review/history` must fall back to `index.html`.
+
+### Citizen site
+
+`web-citizen/` is the public site: no sign-in, two pages. Асуух takes a
+situation in free text and shows the validated answer as one card: the
+summary, numbered steps, the options side by side (never ranked), the penalty
+block, each deadline with its day basis and what starts the clock, the cited
+provisions with a link to the law's page on legalinfo.mn, and the backend's
+disclaimer under every answer. Тусламж has the emergency numbers as phone
+links, what the service is and is not, the laws it answers from with the day
+their text was fetched (`GET /api/laws`), and what happens to a question.
+
+```bash
+# terminal 1: the backend on 8088, as for the admin site
+# terminal 2: the citizen site on http://127.0.0.1:5175, /api proxied to 8088
+cd web-citizen && npm install && npm run dev
+```
+
+The page posts to `/api/chat/stream` and shows the backend's progress steps
+while it waits; nothing of the answer appears before the one validated
+`answer` event. Each question is answered on its own (the backend keeps no
+conversation), one at a time, and waiting can be stopped. The thread lives in
+memory only: the browser stores the day/night choice and nothing else, sets no
+cookie, and sends no `Referer` to legalinfo.mn. A refusal (`INSUFFICIENT`, or
+no citation) is shown as a refusal, without amounts or deadlines.
+
+The card computes nothing: it formats the backend's figures and labels where
+each part comes from. A quote is shown as "Хуулийн бичвэрээс" only because the
+backend dropped any quote it could not find in the provision; the model's
+explanation is labelled "Туслахын тайлбар"; an amount that no official signed
+off is headed «Тооцоолсон шийтгэлийн хэмжээ» and says so.
+
+The wording on Тусламж about stored questions restates "Question log" above
+(encrypted, hashed address, 365 days, read only with a written reason): change
+`qa_log_retention_days` or that policy and the page must follow. That text,
+the help text and the emergency numbers are drafts until the institution
+approves them.
+
+In production the proxy serves `web-citizen/dist/` at the public origin and
+passes only `/api/chat`, `/api/chat/stream` and `/api/laws` to the backend:
+unbuffered for the stream (nginx: `proxy_buffering off`), with a read timeout
+longer than an answer takes, and unknown paths falling back to `index.html`.
+The admin site and the rest of `/api` stay on the internal origin.
 
 TEI on CPU needs about 3.5 GB of RAM while it loads bge-m3 and 2–2.7 GB
 afterwards. Under Docker Desktop's default 8 GB VM, with other containers
@@ -351,6 +395,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     qalog/QaLogWriter         one encrypted qa_log row per answer
     qalog/QaLogController     /api/admin/questions: the log, reveal with a reason, readings
     pii/PiiCipher, PiiKeys    AES-256-GCM, keys from APP_PII_KEY
+    law/LawController         GET /api/laws: the laws answered from, their pages and fetch dates
     web/RateLimitFilter       questions per client address
     web/OpenApiConfig         makes api/openapi.json say what the JSON holds
     */*Repository             every SQL statement, one class per package
@@ -361,6 +406,8 @@ api/openapi.json          the API as the sites see it; written by OpenApiSpecTes
 web-admin/                admin site (React + TypeScript + Vite + Tailwind):
                           sign-in, the review desk, the decision history,
                           the super-admin's accounts and question log
+web-citizen/              citizen site (same stack, no sign-in): ask, read the
+                          validated answer with its provisions; help page
 ```
 
 There is no `.env.example` and no hosted-model fallback: decision 1 forbids
@@ -381,6 +428,7 @@ IT_DB_URL=jdbc:postgresql://127.0.0.1:5432/traffic mvn test   # + tools, review 
 IT_DB_URL=... IT_TEI_URL=http://127.0.0.1:8081 mvn test -Dtest=RetrievalBenchmarkTest
 mvn test -Dtest=OpenApiSpecTest   # rewrites ../api/openapi.json after an API change
 cd ../web-admin && npm test       # the admin site against a fake backend
+cd ../web-citizen && npm test     # the citizen site against a fake backend and answer stream
 ```
 
 `OpenApiSpecTest` writes `api/openapi.json` on every `mvn test`; commit it
@@ -403,24 +451,26 @@ scripted stand-in for the model server, so it needs no GPU.
 `GenerationProbeTest` replays the final turn against a real model server
 (`IT_LLM_URL`) and reports parse rate, validator verdict and script mix.
 
-Still to write: `ScriptGuard` (reject code-switched answers) and the citizen
-site (a top-level `web/`, not the backend package of that name).
+Still to write: `ScriptGuard` (reject code-switched answers), and on the
+citizen site the Дүрэм and Торгууль tabs of the design sample, which need
+reviewed rows and endpoints of their own.
 Questions are stored encrypted rather than redacted ("Question log"). The
 review queue's "most asked first" ordering counts `cited_ids` in `qa_log`, so
 it has data only once citizens ask.
 
-The citizen site does not exist yet. Consume `POST /api/chat` with
-`{"text": "..."}`, which
-returns `AnswerContract` — render `citations[]` as cards linking to
-legalinfo.mn, `penalty` as a separate block headed «Тооцоолсон хэмжээ» (with
-licence deprivation and the detention alternative when present), and
-`deadlines` as their own block that always shows the day basis and, when
-`triggerEventMn` is null, an explicit "confirm the start date with the office".
-Show `disclaimer` under every answer. `POST /api/chat/stream` sends `progress`
-events (`{"step": "Хууль тогтоомжоос хайж байна"}`) while tools run and then one
-`answer` event with the same validated contract. It never streams model
-tokens: they are unvalidated, and an amount shown and then withdrawn has
-still been read. A 503 means the model server is down, not "no answer".
+The citizen site consumes `POST /api/chat/stream` with `{"text": "..."}`:
+`progress` events (`{"step": "Хууль тогтоомжоос хайж байна"}`) while tools
+run, then one `answer` event with the validated `AnswerContract`, or an
+`error` event (`{"message": ...}`) when the model server is down. It never
+streams model tokens: they are unvalidated, and an amount shown and then
+withdrawn has still been read. `POST /api/chat` returns the same contract in
+one response; there a 503 means the model server is down, not "no answer".
+Any other client must show what the site shows: `citations[]` linking to
+legalinfo.mn, `penalty` as its own block (headed «Тооцоолсон шийтгэлийн
+хэмжээ» unless the row is signed off, with licence deprivation and the
+detention alternative when present), `deadlines` always with the day basis
+and, when `triggerEventMn` is null, an explicit "confirm the start date with
+the office", and `disclaimer` under every answer.
 
 ## Advice pivot — what changed and why
 
@@ -630,6 +680,16 @@ duration that no tool returned. On success the penalty and deadlines served
 are the ledger's own objects, so a figure the model retyped never reaches the
 citizen. A prompt rule ("copy the tool's values") makes refusals rarer; the
 validator is what makes them safe.
+
+A citation is held to the same standard, because the site shows it as the
+law. Its law and article are taken from the chunk id, not from what the model
+typed beside it. Its `quote` is served only when it is found word for word in
+the text a tool returned for that chunk (whitespace and surrounding quotation
+marks aside; `…` may join pieces, in the order they occur); otherwise the
+quote is dropped and the citation is served without one. `searchLaw` returns
+at most 1,200 characters of a chunk, so a quote from beyond that is dropped
+unless `getArticle` read the provision too. `whyRelevant` is the model's prose
+and is figure-checked like the rest.
 
 **The system prompt is in Mongolian.** Prompting in English and expecting
 Mongolian output is the biggest driver of code-switching, which is a documented
@@ -981,11 +1041,43 @@ the penalty parser.
     row encrypted by a separate Node implementation, read back through the
     site.
 
+## Changes — 2026-12-23
+
+16. **A citation's quote, law and article were the model's own typing.** The
+    validator checked that a cited chunk had been returned by a tool and
+    nothing else about it, while a citation is the one part of an answer a
+    reader takes for the law itself. The ledger now keeps the text each tool
+    returned; the law and article are read from the chunk id, a quote is
+    served only when it is in that text word for word, and a figure in
+    `whyRelevant` is checked like any other prose (see "Fine amounts never
+    come from the model"). A mismatch repairs the citation instead of
+    refusing the answer. Checked: `AnswerValidatorTest` (3 new cases: a
+    verbatim quote across a line break and with an ellipsis kept; a
+    paraphrase with a changed amount, rearranged pieces, a too-short quote
+    and a quote of an unread chunk dropped; a wrong law and article replaced;
+    an untraced figure refused), and the whole suite with `IT_DB_URL`.
+17. **There was no citizen site.** `web-citizen/` is described under "Citizen
+    site". The backend gained `GET /api/laws` (open to read, cached 10
+    minutes), which gives the site each law's name, its page on legalinfo.mn
+    and the day its text was fetched, so a citation links to its source and
+    the header can say how current the text is. Checked: the site's Vitest
+    suite (35 tests: the stream event by event, bytes split inside a letter,
+    every way of getting no answer, the refusal card, markup shown as text, a
+    `javascript:` address not made a link, nothing but the theme stored),
+    `SecurityTest` and `LawDbTest` for the endpoint, and a run of the built
+    site in headless Edge at phone and desktop sizes, day and night, against
+    the jar: the real `/api/laws`, the real refusal with no model server, and
+    the real limit through the site's proxy (26 questions at once: 20 served,
+    6 refused with 429 and `Retry-After: 60`). **Not checked: an answer from
+    a real model.** This PC has no model server, so the answer card was
+    rendered from a scripted stream in the real event format.
+
 Not fixed yet: `searchLaw` still cuts each chunk at 1,200 characters and cites
 a sub-chunk by its first part; the owner login still defaults to the
 password `traffic` (set `DB_PASSWORD`); containers started from an older
 compose file keep their old port bindings until recreated; staff sign-in has
-no second factor; the citizen site and `ScriptGuard` are unwritten.
+no second factor; `ScriptGuard` is unwritten; the citizen site's help and
+privacy wording is a draft, and its Дүрэм and Торгууль tabs are not built.
 
 ## Version notes
 
