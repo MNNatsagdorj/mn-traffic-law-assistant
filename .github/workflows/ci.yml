@@ -1,0 +1,74 @@
+# Runs on GitHub's machines at every push: the backend's tests that need no
+# database, and for each site its install, tests, type check and build.
+#
+# Left out, because a plain runner has neither: the *DbTest classes, which
+# need Postgres with the laws loaded (IT_DB_URL), and the tests that need TEI
+# or the model (IT_TEI_URL, IT_LLM_URL). Here they are skipped, not failed;
+# run them on a PC with the stack up, as the README shows (mvn test).
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  # Lets a run be started by hand from the Actions tab.
+  workflow_dispatch:
+
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces the run of the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      # Maven comes with the runner image; the project has no wrapper.
+      - name: Test
+        run: mvn -B -ntp test
+
+  web:
+    name: ${{ matrix.site }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # One site failing should not hide the other's result.
+      fail-fast: false
+      matrix:
+        site: [web-admin, web-citizen]
+    defaults:
+      run:
+        working-directory: ${{ matrix.site }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ${{ matrix.site }}/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Test
+        run: npm test
+      # tsc --noEmit, then the production build
+      - name: Type check and build
+        run: npm run build
