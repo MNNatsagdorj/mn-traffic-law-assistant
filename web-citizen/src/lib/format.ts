@@ -1,6 +1,6 @@
 // How the answer's figures are written out. Every number here is the
 // backend's own: this file only formats, it never computes an amount or a date.
-import type { Citation, Deadline, Law, Penalty } from '../api/chat';
+import type { Citation, Deadline, Law, Penalty, Sanction } from '../api/chat';
 
 /** 400000 → "400,000". Not Intl: the grouping must not depend on the browser's locale data. */
 export function grouped(n: number): string {
@@ -42,7 +42,7 @@ function months(n: number): string {
  * the law prescribes none. A null maximum means the law names no term; a null
  * minimum means "up to".
  */
-export function licenceTerm(p: Penalty): string | null {
+export function licenceTerm(p: Pick<Penalty, 'licenceDeprived' | 'licenceMonthsMin' | 'licenceMonthsMax'>): string | null {
   if (!p.licenceDeprived) return null;
   const lo = p.licenceMonthsMin ?? null;
   const hi = p.licenceMonthsMax ?? null;
@@ -53,7 +53,7 @@ export function licenceTerm(p: Penalty): string | null {
 }
 
 /** Detention, in Зөрчлийн тухай хууль the alternative to the fine. */
-export function detentionTerm(p: Penalty): string | null {
+export function detentionTerm(p: Pick<Penalty, 'detentionDaysMin' | 'detentionDaysMax'>): string | null {
   return span(p.detentionDaysMin, p.detentionDaysMax, 'хоног');
 }
 
@@ -66,6 +66,24 @@ const SUBJECTS: Record<string, string> = {
 /** Whom the amount applies to; null when the parsed row does not say. */
 export function subjectLabel(subject: string | null | undefined): string | null {
   return subject ? SUBJECTS[subject] ?? null : null;
+}
+
+/**
+ * The fines of one part of an article, in one line: the amount for a person
+ * when the part names one (most readers are), else for everyone it names.
+ * Picks the lowest and the highest of the backend's amounts; adds nothing up.
+ */
+export function partFine(sanctions: Sanction[]): { amount: string; subject: string | null; verified: boolean } | null {
+  if (sanctions.length === 0) return null;
+  const people = sanctions.filter(s => s.subject === 'individual');
+  const pool = people.length ? people : sanctions;
+  const amounts = pool.map(s => s.mnt);
+  const subjects = new Set(pool.map(s => s.subject));
+  return {
+    amount: span(Math.min(...amounts), Math.max(...amounts), '₮')!,
+    subject: subjects.size === 1 ? subjectLabel(pool[0].subject) : null,
+    verified: pool.every(s => s.verified),
+  };
 }
 
 const KINDS: Record<string, string> = {

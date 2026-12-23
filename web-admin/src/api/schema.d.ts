@@ -244,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["fines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/laws": {
         parameters: {
             query?: never;
@@ -356,6 +372,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["rules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -414,12 +446,20 @@ export interface components {
         ApiError: {
             message: string | null;
         };
+        Chapter: {
+            clauses: components["schemas"]["Clause"][] | null;
+            heading: string | null;
+        };
         Citation: {
             article: string | null;
             chunkId: string | null;
             lawId: string | null;
             quote: string | null;
             whyRelevant: string | null;
+        };
+        Clause: {
+            article: string | null;
+            text: string | null;
         };
         Deadline: {
             chunkId: string | null;
@@ -439,6 +479,23 @@ export interface components {
             reason?: string | null;
             /** Format: int64 */
             rowId: number;
+        };
+        FineArticle: {
+            article: string | null;
+            lawId: string | null;
+            parts: components["schemas"]["FinePart"][] | null;
+            title: string | null;
+        };
+        FineBook: {
+            articles: components["schemas"]["FineArticle"][] | null;
+            gated: boolean;
+            /** Format: int64 */
+            mntPerUnit: number;
+        };
+        FinePart: {
+            part: string | null;
+            sanctions: components["schemas"]["Sanction"][] | null;
+            text: string | null;
         };
         HistoryEvent: {
             actor: string | null;
@@ -586,6 +643,29 @@ export interface components {
             /** Format: int64 */
             id: number;
             question: string | null;
+        };
+        RuleBook: {
+            chapters: components["schemas"]["Chapter"][] | null;
+            lawId: string | null;
+        };
+        Sanction: {
+            confiscation: boolean;
+            /** Format: int32 */
+            detentionDaysMax: number | null;
+            /** Format: int32 */
+            detentionDaysMin: number | null;
+            licenceDeprived: boolean;
+            /** Format: int32 */
+            licenceMonthsMax: number | null;
+            /** Format: int32 */
+            licenceMonthsMin: number | null;
+            /** Format: int64 */
+            mnt: number;
+            part: string | null;
+            subject: string | null;
+            /** Format: int32 */
+            units: number;
+            verified: boolean;
         };
         ServerSentEventObject: unknown;
     };
@@ -1261,6 +1341,26 @@ export interface operations {
             };
         };
     };
+    fines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FineBook"];
+                };
+            };
+        };
+    };
     all: {
         parameters: {
             query?: never;
@@ -1610,6 +1710,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleBook"];
                 };
             };
         };

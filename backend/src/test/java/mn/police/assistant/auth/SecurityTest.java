@@ -6,6 +6,8 @@ import mn.police.assistant.admin.AccountController;
 import mn.police.assistant.admin.AccountRepository;
 import mn.police.assistant.chat.ChatController;
 import mn.police.assistant.chat.ChatService;
+import mn.police.assistant.law.LawBookController;
+import mn.police.assistant.law.LawBooks;
 import mn.police.assistant.law.LawController;
 import mn.police.assistant.law.LawRepository;
 import mn.police.assistant.pii.PiiKeys;
@@ -62,7 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * role check rather than the token.
  */
 @WebMvcTest(controllers = {AuthController.class, ReviewController.class, ChatController.class,
-        AccountController.class, QaLogController.class, LawController.class})
+        AccountController.class, QaLogController.class, LawController.class, LawBookController.class})
 @Import({SecurityConfig.class, MemoryRateCounter.class, LoginThrottle.class, Passwords.class})
 class SecurityTest {
 
@@ -76,6 +78,7 @@ class SecurityTest {
     @MockitoBean QaLogRepository qaLog;
     @MockitoBean PiiKeys keys;
     @MockitoBean LawRepository laws;
+    @MockitoBean LawBooks books;
 
     static final String PASSWORD = "correct horse battery staple";
     static final String APPROVE = "{\"kind\":\"penalty\",\"rowId\":1,\"action\":\"approve\"}";
@@ -270,6 +273,31 @@ class SecurityTest {
         mvc.perform(post("/api/laws").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/laws/zorchil")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void theRulesAndTheFinesAreOpenToReadAndShutToEverythingElse() throws Exception {
+        when(books.rules()).thenReturn(new LawBooks.RuleBook("durem", List.of(new LawBooks.Chapter(
+                "Арван хоёр. Тээврийн хэрэгслийн хурд", List.of(new LawBooks.Clause("12.1", "12.1. ..."))))));
+        when(books.fines()).thenReturn(new LawBooks.FineBook(1000, true, List.of(new LawBooks.FineArticle(
+                "zorchil", "14.7", "14.7 дугаар зүйл. ...", List.of(new LawBooks.FinePart("1", "1. ...", List.of(
+                        new LawBooks.Sanction("1", "individual", 20, 20000, false, null, null, null, null,
+                                false, true))))))));
+        mvc.perform(get("/api/rules"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=600, public"))
+                .andExpect(jsonPath("$.chapters[0].clauses[0].article").value("12.1"));
+        // A rejected amount must not stay in browsers for long.
+        mvc.perform(get("/api/fines"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
+                .andExpect(jsonPath("$.gated").value(true))
+                .andExpect(jsonPath("$.articles[0].parts[0].sanctions[0].mnt").value(20000));
+        for (String path : List.of("/api/rules", "/api/fines")) {
+            mvc.perform(post(path).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(get(path + "/1")).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

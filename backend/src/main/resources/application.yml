@@ -13,6 +13,13 @@ app:
     # false = serve rows as parsed, labelled as estimates (the earlier
     #         "no verifier" answer).
     gate: true
+  rules:
+    # The law the citizen site's Дүрэм tab shows in full (GET /api/rules).
+    law: durem
+  fines:
+    # The articles the citizen site's Торгууль tab lists (GET /api/fines), in
+    # this order, as law:article. Their amounts follow review.gate above.
+    articles: zorchil:14.7, zorchil:11.15, zorchil:14.4, zorchil:14.5, zorchil:14.6
   branding:
     # true  = the assistant speaks as the traffic police's information service
     #         and uses the official disclaimer.

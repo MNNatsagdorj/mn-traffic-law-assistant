@@ -61,3 +61,11 @@ export const SunIcon = ({ className }: P) => (
 );
 export const MoonIcon = ({ className }: P) => <Icon className={className}><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" /></Icon>;
 export const StopIcon = ({ className }: P) => <Icon className={className}><rect x="7" y="7" width="10" height="10" rx="1.5" /></Icon>;
+export const BookIcon = ({ className }: P) => (
+  <Icon className={className}>
+    <path d="M12 6.2v13.6m0-13.6C10.5 5 8.5 4.5 6 4.5c-1.1 0-2 .2-3 .5v13.5c1-.3 1.9-.5 3-.5 2.5 0 4.5.5 6 1.8m0-13.6c1.5-1.2 3.5-1.7 6-1.7 1.1 0 2 .2 3 .5v13.5c-1-.3-1.9-.5-3-.5-2.5 0-4.5.5-6 1.8" />
+  </Icon>
+);
+export const ListIcon = ({ className }: P) => (
+  <Icon className={className}><rect x="4" y="4" width="16" height="16" rx="2.5" /><path d="M8 9h8M8 13h8M8 17h4" /></Icon>
+);

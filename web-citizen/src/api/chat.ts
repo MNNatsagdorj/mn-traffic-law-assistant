@@ -14,6 +14,13 @@ export type Deadline = Schemas['Deadline'];
 export type Option = Schemas['Option'];
 export type Citation = Schemas['Citation'];
 export type Law = Schemas['Law'];
+export type RuleBook = Schemas['RuleBook'];
+export type Chapter = Schemas['Chapter'];
+export type Clause = Schemas['Clause'];
+export type FineBook = Schemas['FineBook'];
+export type FineArticle = Schemas['FineArticle'];
+export type FinePart = Schemas['FinePart'];
+export type Sanction = Schemas['Sanction'];
 
 /** ChatController.MAX_QUESTION_CHARS: both count UTF-16 units. */
 export const MAX_QUESTION_CHARS = 2000;
@@ -161,4 +168,35 @@ export async function laws(): Promise<Map<string, Law>> {
   } catch {
     return new Map();
   }
+}
+
+/** A read of one of the reference pages that did not come back. */
+export class ReadError extends Error {
+  constructor() {
+    super('read failed');
+  }
+}
+
+async function readJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(path, { headers: { Accept: 'application/json' }, signal });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw new ReadError();
+  }
+  if (!r.ok) throw new ReadError();
+  const data = (await r.json().catch(() => null)) as T | null;
+  if (!data || typeof data !== 'object') throw new ReadError();
+  return data;
+}
+
+/** Дүрэм: the traffic rules in full, chapter by chapter. */
+export function rules(signal?: AbortSignal): Promise<RuleBook> {
+  return readJson<RuleBook>('/api/rules', signal);
+}
+
+/** Торгууль: the fines of the traffic articles, part by part, with the backend's own amounts. */
+export function fines(signal?: AbortSignal): Promise<FineBook> {
+  return readJson<FineBook>('/api/fines', signal);
 }

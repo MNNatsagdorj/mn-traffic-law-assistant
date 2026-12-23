@@ -8,7 +8,8 @@ import java.util.List;
 /**
  * Every query behind a fine amount: the penalty rows parsed from the law and
  * the statutory unit (нэгж) they are denominated in. {@link LawTools} turns
- * the rows of a provision into the range it tells the model.
+ * the rows of a provision into the range it tells the model; the citizen
+ * site's list of fines reads them through {@link #listed}.
  */
 @Repository
 public class PenaltyRepository {
@@ -32,6 +33,43 @@ public class PenaltyRepository {
                    + "AND valid_from <= CURRENT_DATE "
                    + "ORDER BY valid_from DESC LIMIT 1")
                 .query(String.class).single());
+    }
+
+    /**
+     * One sanction of an article as the citizen site's list shows it: the
+     * part it is stated in, whom it applies to (a penalty_subject value), and
+     * its terms.
+     */
+    public record Listed(String part, String subject, int units, boolean licenceDeprived,
+                         Integer licenceMin, Integer licenceMax, Integer detentionMin, Integer detentionMax,
+                         boolean confiscation, boolean verified) {}
+
+    /**
+     * Every sanction of one article, for the list of fines. A rejected row is
+     * never returned.
+     *
+     * @param verifiedOnly only rows an official signed off (app.review.gate)
+     */
+    public List<Listed> listed(String law, String article, boolean verifiedOnly) {
+        return jdbc.sql("""
+                SELECT part, subject::text, unit_count, licence_deprived,
+                       licence_months_min, licence_months_max,
+                       detention_days_min, detention_days_max, confiscation,
+                       (verified_at IS NOT NULL) AS verified
+                FROM penalty
+                WHERE law_id=:law AND article=:article
+                  AND rejected_at IS NULL
+                  AND (NOT :gate OR verified_at IS NOT NULL)
+                ORDER BY id
+                """)
+                .param("law", law).param("article", article)
+                .param("gate", verifiedOnly)
+                .query((rs, n) -> new Listed(rs.getString(1), rs.getString(2), rs.getInt(3),
+                        rs.getBoolean(4),
+                        (Integer) rs.getObject(5), (Integer) rs.getObject(6),
+                        (Integer) rs.getObject(7), (Integer) rs.getObject(8),
+                        rs.getBoolean(9), rs.getBoolean(10)))
+                .list();
     }
 
     /**

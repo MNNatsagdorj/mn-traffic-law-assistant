@@ -1,6 +1,6 @@
 // A stand-in for the backend, at the fetch() level: the list of laws and the
 // answer stream, which a test feeds event by event as ChatController would.
-import type { Answer, Law } from '../api/chat';
+import type { Answer, FineBook, Law, RuleBook } from '../api/chat';
 
 export const LAWS: Law[] = [
   { id: 'durem', nameMn: 'Замын хөдөлгөөний дүрэм', sourceUrl: 'https://legalinfo.mn/mn/detail?lawId=durem',
@@ -57,6 +57,46 @@ export const REFUSAL: Answer = {
   escalation: 'Замын цагдаагийн байгууллагад шууд хандана уу.',
   disclaimer: DISCLAIMER,
   grounded: false,
+};
+
+/** Two chapters of the rules, one clause stored as several lines of items. */
+export const RULES: RuleBook = {
+  lawId: 'durem',
+  chapters: [
+    { heading: 'Нэг. Нийтлэг үндэслэл', clauses: [
+      { article: '1.1', text: '1.1. Энэ дүрмийн зорилго нь замын хөдөлгөөний нэгдсэн журам тогтооход оршино.' },
+      { article: '1.2', text: '1.2. Энэ дүрэмд хэрэглэсэн дараахь нэр томьёог дор дурдсан утгаар ойлгоно:\n'
+          + '1.2.1. “автобус” гэж зорчигч тээвэрлэх тээврийн хэрэгслийг;\n1.2.2. “гарц” гэж явган зорчигч гарах хэсгийг;' },
+    ] },
+    { heading: 'Арван хоёр. Тээврийн хэрэгслийн хурд', clauses: [
+      { article: '12.1', text: '12.1. Суурин газарт цагт 60 км-ээс илүүгүй хурдтай явна.' },
+    ] },
+  ],
+};
+
+/** Two parts of 14.7, read as estimates: the gate is off. */
+export const FINES: FineBook = {
+  mntPerUnit: 1000,
+  gated: false,
+  articles: [{
+    lawId: 'zorchil', article: '14.7',
+    title: '14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих',
+    parts: [
+      { part: '3', text: '3.Согтууруулах ундаа хэрэглэсэн үедээ:\n3.1.тээврийн хэрэгсэл жолоодсон бол жолоодох эрхийг хасч, '
+          + 'хүнийг дөрвөн зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.',
+        sanctions: [{ part: '3.1', subject: 'individual', units: 400, mnt: 400000, licenceDeprived: true,
+          licenceMonthsMin: 12, licenceMonthsMax: 12, detentionDaysMin: null, detentionDaysMax: null,
+          confiscation: false, verified: false }] },
+      { part: '55', text: '55.Жолоодох эрхгүй этгээдээр тээврийн хэрэгсэл жолоодохыг шаардсан бол хүнийг хорин нэгжтэй, '
+          + 'хуулийн этгээдийг хоёр зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.',
+        sanctions: [
+          { part: '55', subject: 'individual', units: 20, mnt: 20000, licenceDeprived: false, licenceMonthsMin: null,
+            licenceMonthsMax: null, detentionDaysMin: null, detentionDaysMax: null, confiscation: false, verified: false },
+          { part: '55', subject: 'legal_entity', units: 200, mnt: 200000, licenceDeprived: false, licenceMonthsMin: null,
+            licenceMonthsMax: null, detentionDaysMin: null, detentionDaysMax: null, confiscation: false, verified: false },
+        ] },
+    ],
+  }],
 };
 
 export interface Call {
@@ -132,6 +172,9 @@ export function fakeServer() {
     calls: [] as Call[],
     /** null: /api/laws answers 503. */
     laws: LAWS as Law[] | null,
+    /** null: the read answers 503. */
+    rules: RULES as RuleBook | null,
+    fines: FINES as FineBook | null,
     /** How the next questions are refused, in order; when empty a question opens a stream. */
     refusals: [] as Refusal[],
     streams: [] as Stream[],
@@ -158,6 +201,12 @@ export function fakeServer() {
 
     if (path === '/api/laws' && method === 'GET') {
       return s.laws ? json(200, s.laws) : json(503, { message: 'down' });
+    }
+    if (path === '/api/rules' && method === 'GET') {
+      return s.rules ? json(200, s.rules) : json(503, { message: 'down' });
+    }
+    if (path === '/api/fines' && method === 'GET') {
+      return s.fines ? json(200, s.fines) : json(503, { message: 'down' });
     }
     if (path === '/api/chat/stream' && method === 'POST') {
       if (init.signal?.aborted) throw abortError();

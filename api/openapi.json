@@ -805,6 +805,24 @@
         "tags" : [ "chat-controller" ]
       }
     },
+    "/api/fines" : {
+      "get" : {
+        "operationId" : "fines",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FineBook"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "law-book-controller" ]
+      }
+    },
     "/api/laws" : {
       "get" : {
         "operationId" : "all",
@@ -1237,6 +1255,24 @@
         },
         "tags" : [ "review-controller" ]
       }
+    },
+    "/api/rules" : {
+      "get" : {
+        "operationId" : "rules",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RuleBook"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "law-book-controller" ]
+      }
     }
   },
   "components" : {
@@ -1399,6 +1435,21 @@
         },
         "required" : [ "message" ]
       },
+      "Chapter" : {
+        "type" : "object",
+        "properties" : {
+          "clauses" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Clause"
+            }
+          },
+          "heading" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "clauses", "heading" ]
+      },
       "Citation" : {
         "type" : "object",
         "properties" : {
@@ -1419,6 +1470,18 @@
           }
         },
         "required" : [ "article", "chunkId", "lawId", "quote", "whyRelevant" ]
+      },
+      "Clause" : {
+        "type" : "object",
+        "properties" : {
+          "article" : {
+            "type" : [ "string", "null" ]
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "article", "text" ]
       },
       "Deadline" : {
         "type" : "object",
@@ -1470,6 +1533,64 @@
           }
         },
         "required" : [ "rowId" ]
+      },
+      "FineArticle" : {
+        "type" : "object",
+        "properties" : {
+          "article" : {
+            "type" : [ "string", "null" ]
+          },
+          "lawId" : {
+            "type" : [ "string", "null" ]
+          },
+          "parts" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/FinePart"
+            }
+          },
+          "title" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "article", "lawId", "parts", "title" ]
+      },
+      "FineBook" : {
+        "type" : "object",
+        "properties" : {
+          "articles" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/FineArticle"
+            }
+          },
+          "gated" : {
+            "type" : "boolean"
+          },
+          "mntPerUnit" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "articles", "gated", "mntPerUnit" ]
+      },
+      "FinePart" : {
+        "type" : "object",
+        "properties" : {
+          "part" : {
+            "type" : [ "string", "null" ]
+          },
+          "sanctions" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Sanction"
+            }
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "part", "sanctions", "text" ]
       },
       "HistoryEvent" : {
         "type" : "object",
@@ -1866,6 +1987,66 @@
           }
         },
         "required" : [ "accessId", "answer", "id", "question" ]
+      },
+      "RuleBook" : {
+        "type" : "object",
+        "properties" : {
+          "chapters" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Chapter"
+            }
+          },
+          "lawId" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "chapters", "lawId" ]
+      },
+      "Sanction" : {
+        "type" : "object",
+        "properties" : {
+          "confiscation" : {
+            "type" : "boolean"
+          },
+          "detentionDaysMax" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "detentionDaysMin" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "licenceDeprived" : {
+            "type" : "boolean"
+          },
+          "licenceMonthsMax" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "licenceMonthsMin" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "mnt" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "part" : {
+            "type" : [ "string", "null" ]
+          },
+          "subject" : {
+            "type" : [ "string", "null" ]
+          },
+          "units" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "verified" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "confiscation", "detentionDaysMax", "detentionDaysMin", "licenceDeprived", "licenceMonthsMax", "licenceMonthsMin", "mnt", "part", "subject", "units", "verified" ]
       },
       "ServerSentEventObject" : { }
     }

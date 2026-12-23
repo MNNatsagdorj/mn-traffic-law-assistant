@@ -71,6 +71,8 @@ public class SecurityConfig {
                     .requestMatchers("/api/auth/**", "/api/chat", "/api/chat/**", "/error").permitAll()
                     // the citizen site names and links the laws an answer cites
                     .requestMatchers(HttpMethod.GET, "/api/laws").permitAll()
+                    // and shows the traffic rules and the fines in full
+                    .requestMatchers(HttpMethod.GET, "/api/rules", "/api/fines").permitAll()
                     // exists only where springdoc.api-docs.enabled (profile local)
                     .requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll()
                     .anyRequest().denyAll())

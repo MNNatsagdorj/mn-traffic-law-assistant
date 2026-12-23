@@ -4,16 +4,14 @@ import { useAsk } from '../ask/AskContext';
 import { useLaws } from '../laws/LawsContext';
 import { corpusDay } from '../lib/format';
 import { Brand } from './Brand';
-import { ChatIcon, InfoIcon, PlusIcon } from './icons';
+import { BookIcon, ChatIcon, InfoIcon, ListIcon, PlusIcon } from './icons';
 import { ThemeButton } from './ThemeButton';
 
-/**
- * The tabs of the design sample that exist: Асуух and Тусламж. Дүрэм and
- * Торгууль wait for reviewed data and their own endpoints; Үнэлгээ was left
- * out by decision.
- */
+/** The tabs of the design sample but Үнэлгээ, which was left out by decision. */
 const TABS: { to: string; label: string; icon: ReactNode }[] = [
   { to: '/', label: 'Асуух', icon: <ChatIcon className="w-[18px] h-[18px]" /> },
+  { to: '/rules', label: 'Дүрэм', icon: <BookIcon className="w-[18px] h-[18px]" /> },
+  { to: '/fines', label: 'Торгууль', icon: <ListIcon className="w-[18px] h-[18px]" /> },
   { to: '/help', label: 'Тусламж', icon: <InfoIcon className="w-[18px] h-[18px]" /> },
 ];
 
@@ -67,7 +65,7 @@ export function Shell() {
         </main>
 
         <nav aria-label="Үндсэн цэс" className="sm:hidden shrink-0 bg-card border-t border-line pb-[env(safe-area-inset-bottom)]">
-          <div className="grid grid-cols-2">
+          <div className="grid grid-cols-4">
             {TABS.map(tab => (
               <NavLink key={tab.to} to={tab.to} end
                        className={({ isActive }) => 'flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium transition-colors '
