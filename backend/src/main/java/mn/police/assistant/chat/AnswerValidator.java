@@ -29,9 +29,22 @@ import java.util.stream.Stream;
  *       it; the deadline entries equal getDeadlines results and are replaced
  *       by them.</li>
  *   <li>A money or duration figure written in digits in the prose fields
- *       (summary, steps, option text and cost, escalation) is one a tool
- *       returned. That is where an option's "costs 50 000₮" would otherwise
- *       bypass the structured check entirely.</li>
+ *       (summary, steps, option text and cost, escalation, a citation's
+ *       "why relevant") is one a tool returned. That is where an option's
+ *       "costs 50 000₮" would otherwise bypass the structured check
+ *       entirely.</li>
+ * </ul>
+ *
+ * <p>A citation is shown to the citizen as the law itself, so what it says
+ * about the law is not left to the model either. These two are repairs, not
+ * refusals, because the right value is known:
+ *
+ * <ul>
+ *   <li>Its law and article are read from the chunk id (always
+ *       {@code law:article[:part]}), whatever the model wrote next to it.</li>
+ *   <li>Its quote is kept only when it is, word for word, in the text the
+ *       tool returned for that chunk; otherwise it is removed. A paraphrase
+ *       in quotation marks would be read as the wording of the law.</li>
  * </ul>
  */
 public final class AnswerValidator {
@@ -62,11 +75,13 @@ public final class AnswerValidator {
         if (a.hasUncitedOptions()) return Result.fail("option without citation");
 
         Set<String> seen = ledger.chunkIds();
+        List<Citation> citations = new ArrayList<>();
         for (Citation c : a.citations()) {
             if (c == null || c.chunkId() == null || !seen.contains(c.chunkId())) {
                 return Result.fail("citation to a chunk no tool returned: "
                         + (c == null ? null : c.chunkId()));
             }
+            citations.add(asRecorded(c, ledger));
         }
         for (Option o : nullSafe(a.options())) {
             for (String id : o.citationChunkIds()) {
@@ -98,7 +113,65 @@ public final class AnswerValidator {
         String prose = proseFigures(a, ledger);
         if (prose != null) return Result.fail(prose);
 
-        return new Result(a.withSanctions(penalty, List.copyOf(deadlines)), null);
+        return new Result(a.withSanctions(penalty, List.copyOf(deadlines))
+                .withCitations(List.copyOf(citations)), null);
+    }
+
+    /**
+     * The citation with its law and article taken from the chunk id and its
+     * quote dropped unless it is the returned text verbatim.
+     */
+    static Citation asRecorded(Citation c, ToolLedger ledger) {
+        String[] id = c.chunkId().split(":", 3);
+        boolean wellFormed = id.length >= 2 && !id[0].isBlank() && !id[1].isBlank();
+        String quote = verbatim(c.quote(), ledger.chunkText(c.chunkId()).orElse(null))
+                ? c.quote().strip() : null;
+        return new Citation(c.chunkId(),
+                wellFormed ? id[0] : c.lawId(),
+                wellFormed ? id[1] : c.article(),
+                quote, c.whyRelevant());
+    }
+
+    // The model's way of leaving words out of a quotation.
+    private static final Pattern ELLIPSIS = Pattern.compile("…|\\.{3,}");
+    private static final Pattern SPACE = Pattern.compile("\\s+");
+    private static final String QUOTE_MARKS = "«»“”„\"'‘’";
+    /** Shorter than this, "verbatim" proves nothing: any two letters are in every article. */
+    private static final int MIN_QUOTE_CHARS = 12;
+
+    /**
+     * True when every piece of {@code quote} (the parts between ellipses,
+     * without surrounding quotation marks) occurs in {@code text}, in the
+     * order quoted, comparing with whitespace collapsed: the corpus breaks
+     * lines where the page did. In order, because pieces rearranged around an
+     * ellipsis can say what the provision does not.
+     */
+    static boolean verbatim(String quote, String text) {
+        if (quote == null || text == null) return false;
+        String hay = squash(text);
+        int matched = 0;
+        int from = 0;
+        for (String piece : ELLIPSIS.split(quote)) {
+            String p = squash(unquote(piece));
+            if (p.isEmpty()) continue;
+            int at = hay.indexOf(p, from);
+            if (at < 0) return false;
+            from = at + p.length();
+            matched += p.length();
+        }
+        return matched >= MIN_QUOTE_CHARS;
+    }
+
+    private static String squash(String s) {
+        return SPACE.matcher(s).replaceAll(" ").strip();
+    }
+
+    private static String unquote(String s) {
+        int start = 0;
+        int end = s.length();
+        while (start < end && (Character.isWhitespace(s.charAt(start)) || QUOTE_MARKS.indexOf(s.charAt(start)) >= 0)) start++;
+        while (end > start && (Character.isWhitespace(s.charAt(end - 1)) || QUOTE_MARKS.indexOf(s.charAt(end - 1)) >= 0)) end--;
+        return s.substring(start, end);
     }
 
     /** Null when every figure in the prose traces to a tool result. */
@@ -151,6 +224,8 @@ public final class AnswerValidator {
             Stream.of(o.labelMn(), o.descriptionMn(), o.costMn())
                     .forEach(s -> { if (s != null) out.add(s); });
         }
+        // A quote is checked against the law's own text instead (asRecorded).
+        nullSafe(a.citations()).forEach(c -> { if (c.whyRelevant() != null) out.add(c.whyRelevant()); });
         return out;
     }
 

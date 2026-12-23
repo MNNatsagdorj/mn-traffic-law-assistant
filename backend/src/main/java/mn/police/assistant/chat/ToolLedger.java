@@ -6,6 +6,7 @@ import org.springframework.ai.chat.model.ToolContext;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -48,6 +49,7 @@ public final class ToolLedger {
 
     private final Consumer<Step> progress;
     private final Set<String> chunkIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> chunkTexts = new ConcurrentHashMap<>();
     private final List<PenaltyRange> penalties = new CopyOnWriteArrayList<>();
     private final List<Deadline> deadlines = new CopyOnWriteArrayList<>();
     private volatile Long mntPerUnit;
@@ -76,6 +78,17 @@ public final class ToolLedger {
         ids.stream().filter(Objects::nonNull).forEach(chunkIds::add);
     }
 
+    /**
+     * A chunk together with the text the tool returned for it, which is what
+     * a quotation of it is checked against. Returned twice (a search hit cut
+     * short, then the whole article), the longer text is kept.
+     */
+    public void sawChunk(String id, String text) {
+        if (id == null) return;
+        chunkIds.add(id);
+        if (text != null) chunkTexts.merge(id, text, (a, b) -> a.length() >= b.length() ? a : b);
+    }
+
     public void penalty(PenaltyRange p, long mntPerUnit) {
         this.mntPerUnit = mntPerUnit;
         if (p != null) penalties.add(p);
@@ -87,6 +100,11 @@ public final class ToolLedger {
     }
 
     public Set<String> chunkIds() { return Set.copyOf(chunkIds); }
+
+    /** The text a tool returned for this chunk; empty when none did (a deadline's source chunk). */
+    public Optional<String> chunkText(String id) {
+        return id == null ? Optional.empty() : Optional.ofNullable(chunkTexts.get(id));
+    }
 
     public List<PenaltyRange> penalties() { return List.copyOf(penalties); }
 

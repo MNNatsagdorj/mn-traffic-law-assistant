@@ -114,7 +114,7 @@ public class LawTools {
                 .map(c -> new SearchHit(c.chunkId(), c.lawId(), c.article(),
                         c.citation(), truncate(c.text()), c.lastAmendedYear()))
                 .toList();
-        ledger.sawChunks(hits.stream().map(SearchHit::chunkId).toList());
+        hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
     }
 
@@ -134,7 +134,7 @@ public class LawTools {
                 .map(c -> new SearchHit(c.chunkId(), c.lawId(), c.article(),
                         c.citation(), c.text(), c.lastAmendedYear()))
                 .toList();
-        ledger.sawChunks(hits.stream().map(SearchHit::chunkId).toList());
+        hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
     }
 

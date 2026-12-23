@@ -147,6 +147,72 @@ class AnswerValidatorTest {
         assertThat(r.reason()).isNull();
     }
 
+    // The text getArticle "returned" for part 7, with the page's line breaks.
+    static final String PART_7 = "7.Тээврийн хэрэгслийг согтуурсан үедээ\nжолоодсон бол хүнийг дөрвөн зуун нэгжтэй "
+            + "тэнцэх хэмжээний төгрөгөөр торгож, жолоодох эрхийг\nнэг жилийн хугацаагаар хасна.";
+
+    AnswerContract citing(Citation c) {
+        return answer(null, List.of(), List.of(), List.of(c), "Заалтыг доор харуулав.");
+    }
+
+    @Test
+    void aQuoteIsKeptOnlyWhenItIsTheReturnedTextWordForWord() {
+        ledger.sawChunk("zorchil:14.7:p7", PART_7);
+
+        // Verbatim, across a line break of the page, in the model's own quotation marks.
+        var kept = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+                "«согтуурсан үедээ жолоодсон бол хүнийг дөрвөн зуун нэгжтэй»", "Согтуугаар жолоодсон тохиолдол.")), ledger);
+        assertThat(kept.ok()).isTrue();
+        assertThat(kept.answer().citations().get(0).quote())
+                .isEqualTo("«согтуурсан үедээ жолоодсон бол хүнийг дөрвөн зуун нэгжтэй»");
+
+        // Words left out with an ellipsis: both pieces are in the text.
+        var elided = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+                "согтуурсан үедээ жолоодсон бол … жолоодох эрхийг нэг жилийн хугацаагаар хасна.", "…")), ledger);
+        assertThat(elided.answer().citations().get(0).quote()).isNotNull();
+
+        // The same two pieces the other way round are not what the provision says.
+        var rearranged = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+                "жолоодох эрхийг нэг жилийн хугацаагаар хасна … согтуурсан үедээ жолоодсон бол", "…")), ledger);
+        assertThat(rearranged.ok()).isTrue();
+        assertThat(rearranged.answer().citations().get(0).quote()).isNull();
+
+        // A paraphrase with a changed amount: served, but not as the law's wording.
+        var paraphrase = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+                "согтуугаар жолоодсон бол хүнийг таван зуун нэгжээр торгоно", "…")), ledger);
+        assertThat(paraphrase.ok()).isTrue();
+        assertThat(paraphrase.answer().citations().get(0).quote()).isNull();
+
+        // Too short to prove anything, and a chunk whose text no tool returned.
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", "бол", "…")),
+                ledger).answer().citations().get(0).quote()).isNull();
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7",
+                "согтуурсан үедээ жолоодсон бол", "…")), ledger).answer().citations().get(0).quote()).isNull();
+    }
+
+    @Test
+    void theLawAndArticleOfACitationComeFromItsChunkId() {
+        ledger.sawChunk("zorchil_shalgan:1.12:p2", "2.Шийтгэлд гомдол гаргана.");
+        var r = AnswerValidator.validate(citing(new Citation("zorchil_shalgan:1.12:p2", "zorchil", "14.8",
+                null, "Гомдол гаргах эрх.")), ledger);
+        assertThat(r.ok()).isTrue();
+        Citation served = r.answer().citations().get(0);
+        assertThat(served.lawId()).isEqualTo("zorchil_shalgan");
+        assertThat(served.article()).isEqualTo("1.12");
+        assertThat(served.whyRelevant()).isEqualTo("Гомдол гаргах эрх.");
+    }
+
+    @Test
+    void aFigureInWhyACitationIsRelevantIsCheckedLikeAnyProse() {
+        var r = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
+                "Энэ заалтаар 250 нэгжээр торгоно.")), ledger);
+        assertThat(r.ok()).isFalse();
+        assertThat(r.reason()).contains("250");
+        // A figure a tool did return may be restated there.
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
+                "Энэ заалтаар 400 нэгжээр торгоно.")), ledger).ok()).isTrue();
+    }
+
     @Test
     void optionLinkedToAnUnknownDeadlineIsRefused() {
         Option o = new Option("Гомдол", "…", "…", 999L, List.of("zorchil:14.7:p1"));
