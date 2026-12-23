@@ -179,7 +179,10 @@ class AdminDbTest {
         assertThat(statusOf(() -> admin.change("t_dev", new AccountChange(null, "superadmin"), SA)))
                 .as("made a super-admin").isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(statusOf(() -> admin.disable("t_nobody", SA))).isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(admin.events(null, null, 200)).extracting(AccountEvent::source).doesNotContain("admin");
+        // Of this test's accounts only: a database that has been used has real
+        // accounts whose changes from the site are rightly recorded as "admin".
+        assertThat(admin.events(null, null, 200)).filteredOn(e -> e.username().startsWith("t_"))
+                .extracting(AccountEvent::source).doesNotContain("admin");
     }
 
     @Test
