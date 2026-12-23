@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="Замын хөдөлгөөний хууль тогтоомжийн мэдээллийн туслах: осол, торгууль, гомдлын хугацааны талаар хуулийн эх заалттай нь тайлбарлана." />
+  <!-- A question never leaves in a Referer header when someone follows a link to the law. -->
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#0B2545" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Замын Хууль — замын хөдөлгөөний хуулийн мэдээллийн туслах</title>
+  <script>
+    // Before first paint, so a dark-mode user never sees a white flash.
+    try {
+      const t = localStorage.getItem('theme');
+      if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

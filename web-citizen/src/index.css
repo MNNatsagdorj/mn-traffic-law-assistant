@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+/* The design tokens of the sample (assistant_ui.html), as semantic colours
+   that switch with the theme, so components name a role (bg-card, text-muted)
+   and never a light/dark pair. The admin site uses the same values. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --c-page: #ECECE8;
+  --c-surface: #F7F7F5;
+  --c-card: #FFFFFF;
+  --c-elevated: #F7F7F5;
+  --c-line: #E5E5E0;
+  --c-ink: #14181F;
+  --c-muted: #64748B;
+  --c-primary: #0B2545;      /* filled buttons, the question bubble */
+  --c-accent: #0B2545;       /* active tab, links, focus */
+  --c-tint: rgba(11, 37, 69, 0.08);
+  --c-danger: #B91C1C;
+  --c-danger-tint: rgba(185, 28, 28, 0.08);
+  --c-amber: #B45309;
+  --c-amber-tint: rgba(180, 83, 9, 0.09);
+  --c-success: #15803D;
+}
+
+.dark {
+  color-scheme: dark;
+  --c-page: #060A12;
+  --c-surface: #0B1220;
+  --c-card: #131C2E;
+  --c-elevated: #1A263D;
+  --c-line: #233049;
+  --c-ink: #F1F5F9;
+  --c-muted: #94A3B8;
+  --c-primary: #2B5A9E;
+  --c-accent: #60A5FA;
+  --c-tint: rgba(96, 165, 250, 0.15);
+  --c-danger: #F87171;
+  --c-danger-tint: rgba(248, 113, 113, 0.12);
+  --c-amber: #FBBF24;
+  --c-amber-tint: rgba(251, 191, 36, 0.12);
+  --c-success: #4ADE80;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", "Noto Sans", -apple-system, "Segoe UI", sans-serif;
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-card: var(--c-card);
+  --color-elevated: var(--c-elevated);
+  --color-line: var(--c-line);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-primary: var(--c-primary);
+  --color-accent: var(--c-accent);
+  --color-tint: var(--c-tint);
+  --color-danger: var(--c-danger);
+  --color-danger-tint: var(--c-danger-tint);
+  --color-amber: var(--c-amber);
+  --color-amber-tint: var(--c-amber-tint);
+  --color-success: var(--c-success);
+  --radius-card: 14px;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* iOS zooms into a field whose text is under 16px; the fields here are 16px. */
+  -webkit-text-size-adjust: 100%;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* A turn sliding in, as in the sample. */
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.msg-enter { animation: msg-in 0.22s ease-out both; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner { animation: spin 0.8s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-enter { animation: none; }
+  .spinner { animation-duration: 2.4s; }
+}

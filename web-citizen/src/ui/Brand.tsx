@@ -1,0 +1,16 @@
+import { ShieldIcon } from './icons';
+
+/** The shield mark and name of the design sample. */
+export function Brand() {
+  return (
+    <div className="flex items-center gap-2.5 min-w-0">
+      <div className="w-7 h-7 rounded-lg bg-primary text-white flex items-center justify-center shrink-0">
+        <ShieldIcon className="w-4 h-4" />
+      </div>
+      <div className="min-w-0">
+        <h1 className="text-[15.5px] font-bold tracking-[-0.02em] leading-tight truncate">Замын Хууль</h1>
+        <p className="text-[11px] text-muted truncate leading-tight">Замын хөдөлгөөний хуулийн мэдээллийн туслах</p>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,164 @@
+// The one way this site talks to the backend. Types come from the backend's
+// own API description (api/openapi.json → schema.d.ts, `npm run gen:api`), so
+// a changed record there is a type error here.
+//
+// Nothing is kept in this browser: a question and its answer live in memory
+// until the page is closed.
+import { sseParser, type SseEvent } from '../lib/sse';
+import type { components } from './schema';
+
+type Schemas = components['schemas'];
+export type Answer = Schemas['AnswerContract'];
+export type Penalty = Schemas['PenaltyRange'];
+export type Deadline = Schemas['Deadline'];
+export type Option = Schemas['Option'];
+export type Citation = Schemas['Citation'];
+export type Law = Schemas['Law'];
+
+/** ChatController.MAX_QUESTION_CHARS: both count UTF-16 units. */
+export const MAX_QUESTION_CHARS = 2000;
+
+/**
+ * Why no answer came. Each is something else to the person asking: check the
+ * network, come back later, wait a minute, shorten the question, try again.
+ */
+export type Failure = 'network' | 'unavailable' | 'busy' | 'rejected' | 'failed';
+
+export const MESSAGES: Record<Failure, string> = {
+  network: 'Сервертэй холбогдож чадсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.',
+  unavailable: 'Үйлчилгээ түр ажиллахгүй байна. Дараа дахин оролдоно уу.',
+  busy: 'Хэт олон асуулт ирлээ. Нэг минутын дараа дахин оролдоно уу.',
+  rejected: `Асуултаа ${MAX_QUESTION_CHARS} тэмдэгтэд багтаан бичнэ үү.`,
+  failed: 'Хариулт авч чадсангүй. Дахин оролдоно уу.',
+};
+
+export class AskError extends Error {
+  readonly kind: Failure;
+  /** Seconds the server asked to wait (429), if it said. */
+  readonly retryAfter: number | null;
+  constructor(kind: Failure, message?: string | null, retryAfter: number | null = null) {
+    super(message || MESSAGES[kind]);
+    this.kind = kind;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/** The error of a request its own AbortSignal ended. Told by name: a DOMException is not always an Error. */
+export function isAbort(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { name?: unknown }).name === 'AbortError';
+}
+
+/** The message of our own error body ({message}), which is written for the reader. */
+async function serverMessage(r: Response): Promise<string | null> {
+  const data = await r.json().catch(() => null);
+  return data && typeof data.message === 'string' ? data.message : null;
+}
+
+async function refusal(r: Response): Promise<AskError> {
+  if (r.status === 429) {
+    const seconds = Number(r.headers.get('Retry-After'));
+    return new AskError('busy', await serverMessage(r), Number.isFinite(seconds) && seconds > 0 ? seconds : null);
+  }
+  // 503 is the backend saying the model is down; 502 and 504 are a proxy
+  // saying the backend is. To the reader both are "not now".
+  if (r.status === 502 || r.status === 503 || r.status === 504) {
+    return new AskError('unavailable', r.status === 503 ? await serverMessage(r) : null);
+  }
+  // A 400's own text is for developers ("text must be 1–2000 characters").
+  if (r.status === 400 || r.status === 413) return new AskError('rejected');
+  return new AskError('failed');
+}
+
+function field(json: string, name: string): string | null {
+  try {
+    const value = (JSON.parse(json) as Record<string, unknown>)[name];
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asks one question. {@code onStep} is called with what the backend is doing
+ * ("Хууль тогтоомжоос хайж байна") while it works; the promise resolves with
+ * the one validated answer. The backend never streams the answer's text: an
+ * amount shown and then withdrawn has still been read.
+ *
+ * @throws AskError when no answer came; the abort error when {@code signal} fired
+ */
+export async function ask(text: string, onStep: (step: string) => void, signal?: AbortSignal): Promise<Answer> {
+  let r: Response;
+  try {
+    r = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ text }),
+      signal,
+    });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw new AskError('network');
+  }
+  if (!r.ok) throw await refusal(r);
+
+  const parser = sseParser();
+  /** Reports progress; returns the answer once its event has arrived. */
+  const take = (events: SseEvent[]): Answer | null => {
+    let found: Answer | null = null;
+    for (const e of events) {
+      if (e.event === 'progress') {
+        const step = field(e.data, 'step');
+        if (step) onStep(step);
+      } else if (e.event === 'answer') {
+        try {
+          found = JSON.parse(e.data) as Answer;
+        } catch {
+          throw new AskError('failed');
+        }
+      } else if (e.event === 'error') {
+        // The model server went away after the stream had started.
+        throw new AskError('unavailable', field(e.data, 'message'));
+      }
+    }
+    return found;
+  };
+
+  let answer: Answer | null = null;
+  if (r.body) {
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (!answer) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        answer = take(parser.feed(decoder.decode(value, { stream: true })));
+      }
+    } catch (e) {
+      if (e instanceof AskError || isAbort(e)) throw e;
+      // The connection dropped while the answer was being prepared.
+      throw new AskError('network');
+    } finally {
+      reader.cancel().catch(() => undefined);
+    }
+  } else {
+    answer = take(parser.feed(await r.text()));
+  }
+  if (!answer || typeof answer !== 'object') throw new AskError('failed');
+  return answer;
+}
+
+/** The laws the assistant answers from, by id. Empty when they could not be read. */
+export async function laws(): Promise<Map<string, Law>> {
+  try {
+    const r = await fetch('/api/laws', { headers: { Accept: 'application/json' } });
+    if (!r.ok) return new Map();
+    const rows = (await r.json()) as Law[];
+    const byId = new Map<string, Law>();
+    for (const law of Array.isArray(rows) ? rows : []) {
+      if (law && typeof law.id === 'string') byId.set(law.id, law);
+    }
+    return byId;
+  } catch {
+    return new Map();
+  }
+}
