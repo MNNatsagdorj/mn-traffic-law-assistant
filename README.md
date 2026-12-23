@@ -100,17 +100,19 @@ docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 005_reviewers.sq
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 006_review_history.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 007_app_role.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 008_admin.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 009_second_factor.sql
 psql postgresql://traffic:traffic@localhost:5432/traffic -c '\dt'   # sanity
 
 python embed_load.py --corpus corpus.jsonl     # refuses to run without 004
 ```
 
-`init.sql` runs only when the `pgdata` volume is created; 002–008 are
+`init.sql` runs only when the `pgdata` volume is created; 002–009 are
 applied by hand after it, in that order. Re-running 007 resets the backend
-role's grants to 007's list: re-run 008 after it. After a schema change:
-`docker compose down -v && docker compose up -d db`, then re-apply 002–008.
+role's grants to 007's list: re-run 008 and 009 after it. After a schema change:
+`docker compose down -v && docker compose up -d db`, then re-apply 002–009.
 `down -v` also deletes `review_event`, the review history, `account_event`,
-`pii_access` and the question log: export them first once they matter.
+`pii_access`, the question log and every second factor (`staff_totp`):
+export them first once they matter.
 
 The backend logs in as `traffic_app` (007), not as the owner `traffic`. It
 can read what the chat and the desk show and set the review columns, and
@@ -147,7 +149,9 @@ VALUES ('boldoo', 'Болдбаатар Г.', 'superadmin', crypt(:'pw', gen_sal
 The super-admin then creates the `qa` and `official` accounts on the admin
 site (Бүртгэл), and each person changes their password from the header
 (Нууц үг, at least 12 characters). Every change to an account, from the site
-or from `psql`, is appended to `account_event` with who made it.
+or from `psql`, is appended to `account_event` with who made it. Every
+account also signs in with a code from an authenticator app (009): see
+"Second sign-in factor" under "Admin site".
 
 ### Question log
 
@@ -179,7 +183,7 @@ every reading (Үзсэн тэмдэглэл).
 ### Admin site
 
 One backend serves two separate sites: the citizen site in `web-citizen/`
-(`/api/chat`, `/api/laws`, no login; see "Citizen site") and the admin site in
+(`/api/chat`, `/api/laws`, `/api/rules`, `/api/fines`, no login; see "Citizen site") and the admin site in
 `web-admin/` (`/api/auth`, `/api/review` for the two review roles,
 `/api/admin` for the super-admin).
 Every other path is refused, including the old `review.html`, which the admin
@@ -203,17 +207,17 @@ so any number of backend instances can serve it and a restart signs nobody
 out. The cookie is HttpOnly and SameSite=Strict, and Secure unless
 `SESSION_COOKIE_SECURE=false` (the `local` profile): **in production the
 admin site and its `/api` must be served from one HTTPS origin by a reverse
-proxy**, which is also why the backend's port is bound to 127.0.0.1. Sign-in
-changes the session id; every POST carries the CSRF token from
+proxy**, which is also why the backend's port is bound to 127.0.0.1. Both
+sign-in steps change the session id; every POST carries the CSRF token from
 `/api/auth/me`. The admin site is meant for the internal network or VPN only:
 the proxy should not expose it publicly.
 
 A session ends at its next request once its account is disabled, gets a new
-role or a new password (from another device, or reset by the super-admin).
-Sign-in is limited to 5 failures per name and address and 20 per address in
-15 minutes (429, `Retry-After`); past the limit the password is not checked.
-No limit locks an account for every address, or anyone could lock any
-reviewer out. Questions are limited per client address,
+role or a new password (from another device, or reset by the super-admin), or
+its second factor is reset. Sign-in is limited to 5 failures per name and
+address and 20 per address in 15 minutes (429, `Retry-After`); past the limit
+the password is not checked. No limit on passwords locks an account for every
+address, or anyone could lock any reviewer out. Questions are limited per client address,
 `APP_CHAT_PER_MINUTE` (20): a mobile network puts many people behind one
 address. The counters are in redis (`traffic:rate:*`), shared by every
 instance; while redis is down each instance counts in memory. The address is
@@ -223,9 +227,50 @@ instance; while redis is down each instance counts in memory. The address is
 `npm run build` writes static files to `web-admin/dist/` for the proxy to
 serve; a deep link such as `/review/history` must fall back to `index.html`.
 
+#### Second sign-in factor
+
+Every staff account signs in in two steps, with no switch to turn the second
+off: `POST /api/auth/login` checks the password and holds the half-done
+sign-in in the session for five minutes, and `POST /api/auth/second-factor`
+checks a six-digit code from an authenticator app (TOTP, RFC 6238: HMAC-SHA1,
+30-second steps, one step of drift either way) and only then signs the
+session in. Any app that reads a QR code works: Google Authenticator,
+Microsoft Authenticator, FreeOTP.
+
+An account without a factor sets one up at its first sign-in: after the
+password the admin site shows a new secret as a QR code (drawn from the
+encoder's matrix, `uqr`) and as text, and the first right code from the app
+stores it (`staff_totp`, 009). So a new account, or one whose factor was
+reset, should sign in soon after its password is handed over: until then
+whoever knows the password can set the factor up. A code signs in once: the
+step it was made in is stored, and that step or an older one is refused.
+Wrong codes count toward the per-name limit above and also per account from
+every address, 10 in 15 minutes: only someone with the password gets to type
+one, so this cannot be used to lock anyone out without it. A right password
+does not clear the counts; a right code does.
+
+A lost or replaced phone: the super-admin resets the account's factor on
+Бүртгэл (Хоёр дахь алхам). The row is deleted, the account's sessions end,
+and it sets a new one up at its next sign-in. Check in person that the
+request came from that person. A super-admin's own factor, like the rest of a
+super-admin account, is reset in `psql`:
+
+```sql
+DELETE FROM staff_totp WHERE username = 'boldoo';
+```
+
+Setting up and resetting go through two functions (`enroll_second_factor`,
+`reset_second_factor`) that check who may and append `second_factor_set` /
+`second_factor_reset` to `account_event`; the backend's role can otherwise
+only read the secrets and move `last_step`. The secret is stored as base32
+text next to the password hash: either alone does not sign in, both together
+do, so keep the database backups as safe as the password hashes require.
+The issuer the app shows is `app.second-factor.issuer` (Замын хөдөлгөөний
+туслах).
+
 ### Citizen site
 
-`web-citizen/` is the public site: no sign-in, two pages. Асуух takes a
+`web-citizen/` is the public site: no sign-in, four pages. Асуух takes a
 situation in free text and shows the validated answer as one card: the
 summary, numbered steps, the options side by side (never ranked), the penalty
 block, each deadline with its day basis and what starts the clock, the cited
@@ -233,6 +278,23 @@ provisions with a link to the law's page on legalinfo.mn, and the backend's
 disclaimer under every answer. Тусламж has the emergency numbers as phone
 links, what the service is and is not, the laws it answers from with the day
 their text was fetched (`GET /api/laws`), and what happens to a question.
+
+Дүрэм is Замын хөдөлгөөний дүрэм in full, chapter by chapter, from
+`GET /api/rules`: every clause in force, its sub-chunks put back together in
+order and the heading line the loader repeats in each one removed, nothing
+summarised. A search narrows it to the clauses that contain the words (case
+and spacing ignored), shows the line that matched and marks the words; a
+chapter can be picked. Торгууль lists the traffic articles of Зөрчлийн тухай
+хууль part by part (хэсэг), from `GET /api/fines`: each part's own text and
+its sanctions, the amount in ₮ for a person on the row and, opened, every
+sanction with whom it applies to, the units, the ₮, licence deprivation and
+detention. The articles are `app.fines.articles` (14.7, 11.15, 14.4, 14.5,
+14.6). Each amount is a parsed penalty row times the statutory unit, the
+backend's arithmetic as in the chat, never the site's; `app.review.gate`
+holds them back here as it does there, so with the gate on and nothing signed
+off the tab shows the law's text and says no amount is confirmed yet, and with
+it off every amount is labelled Тооцоолсон. The rules are cached 10 minutes,
+the fines one minute, so a rejected row does not linger in browsers.
 
 ```bash
 # terminal 1: the backend on 8088, as for the admin site
@@ -261,7 +323,8 @@ the help text and the emergency numbers are drafts until the institution
 approves them.
 
 In production the proxy serves `web-citizen/dist/` at the public origin and
-passes only `/api/chat`, `/api/chat/stream` and `/api/laws` to the backend:
+passes only `/api/chat`, `/api/chat/stream`, `/api/laws`, `/api/rules` and
+`/api/fines` to the backend:
 unbuffered for the stream (nginx: `proxy_buffering off`), with a read timeout
 longer than an answer takes, and unknown paths falling back to `index.html`.
 The admin site and the rest of `/api` stay on the internal origin.
@@ -433,6 +496,7 @@ init.sql                  pgvector + pg_trgm schema, penalties, config, audit lo
 006_review_history.sql    migration: append-only review_event + review_history view
 007_app_role.sql          migration: traffic_app, the backend's login (reads + review decisions)
 008_admin.sql             migration: super-admin, account_event, encrypted qa_log, pii_access, reveal_question()
+009_second_factor.sql     migration: staff_totp, the staff's second sign-in factor, and who may set or reset it
 docker-compose.yml        db, redis, tei, reranker (profile), llm (profile, GPU),
                           llm-cpu (profile, no GPU), backend (profile)
 
@@ -464,6 +528,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     chat/ToolLedger           what the tools returned during one request
     chat/AnswerValidator      answer checked against the ledger; failures refuse
     chat/NumberWords          figures the model wrote out in words, for that check
+    chat/ScriptGuard          prose that is not Mongolian (Russian, English, another script)
     chat/AnswerContract       the JSON shape the model must return
     retrieval/HybridRetriever dense + trigram, RRF, exact article lookup
     retrieval/EmbeddingClient TEI /embed client
@@ -471,14 +536,17 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     tools/ProcedureTools      getDeadlines, getProcedure
     review/ReviewController   /api/review/{queue,progress,decide,undo,history}
     auth/SecurityConfig       who may call what; anything not listed is refused
-    auth/AuthController       /api/auth/{me,login,logout,password}: staff session sign-in
-    auth/LoginThrottle        sign-in failures per name and address
+    auth/AuthController       /api/auth/{me,login,second-factor,logout,password}: staff sign-in, two steps
+    auth/Totp                 RFC 6238 codes, base32 secrets, the otpauth:// address
+    auth/LoginThrottle        sign-in failures per name and address, wrong codes per account
     auth/StaleSessionFilter   ends a session whose account changed since sign-in
     admin/AccountController   /api/admin/accounts: the desk's accounts and their history
     qalog/QaLogWriter         one encrypted qa_log row per answer
     qalog/QaLogController     /api/admin/questions: the log, reveal with a reason, readings
     pii/PiiCipher, PiiKeys    AES-256-GCM, keys from APP_PII_KEY
     law/LawController         GET /api/laws: the laws answered from, their pages and fetch dates
+    law/LawBookController     GET /api/rules, GET /api/fines: the citizen site's Дүрэм and Торгууль
+    law/LawBooks              the rules by chapter and the fines by part, from the stored text
     web/RateLimitFilter       questions per client address
     web/OpenApiConfig         makes api/openapi.json say what the JSON holds
     */*Repository             every SQL statement, one class per package
@@ -490,7 +558,8 @@ web-admin/                admin site (React + TypeScript + Vite + Tailwind):
                           sign-in, the review desk, the decision history,
                           the super-admin's accounts and question log
 web-citizen/              citizen site (same stack, no sign-in): ask, read the
-                          validated answer with its provisions; help page
+                          validated answer with its provisions; the rules and
+                          the fines in full; help page
 ```
 
 There is no `.env.example` and no hosted-model fallback: decision 1 forbids
@@ -525,8 +594,12 @@ superuser, as the compose `traffic` is. A read the backend needs and 007 does
 not grant fails there, not in production. `AppRoleDbTest` checks the desk
 within the role's grants and everything it must be refused, the accounts and
 the question log included. `AdminDbTest` runs the super-admin's side the same
-way: account changes and their record, a question written encrypted, refused
-without a reason or to a reviewer, then read with one and the reading listed.
+way: account changes and their record, a second factor set up, used once and
+reset only by a super-admin, a question written encrypted, refused without a
+reason or to a reviewer, then read with one and the reading listed.
+`LawDbTest` puts the rules and the fines together from the loaded corpus:
+every clause once, in order, no repeated heading; every penalty row of the
+listed articles under its part, priced in the unit.
 
 `ChatFlowDbTest` drives the whole path — Spring AI's OpenAI client, real tool
 calls against the database, the ledger, validation, both endpoints — with a
@@ -534,9 +607,6 @@ scripted stand-in for the model server, so it needs no GPU.
 `GenerationProbeTest` replays the final turn against a real model server
 (`IT_LLM_URL`) and reports parse rate, validator verdict and script mix.
 
-Still to write: `ScriptGuard` (reject code-switched answers), and on the
-citizen site the Дүрэм and Торгууль tabs of the design sample, which need
-reviewed rows and endpoints of their own.
 Questions are stored encrypted rather than redacted ("Question log"). The
 review queue's "most asked first" ordering counts `cited_ids` in `qa_log`, so
 it has data only once citizens ask.
@@ -705,8 +775,8 @@ gone, and both answer sets agree on it. Consequences:
 - GPU procurement moves earlier and becomes blocking.
 - Measure Mongolian generation quality on its own before wiring the chat flow:
   run the same 20 prompts through Qwen3 and a second candidate and compare
-  code-switching rates. `ScriptGuard.isMongolian()` (still to write) is that
-  judgment, so the harness is a loop around it.
+  code-switching rates. `ScriptGuard.isMongolian()` is that judgment
+  (`GenerationProbeTest` reports it), so the harness is a loop around it.
 - Bake models into the images and set `HF_HUB_OFFLINE=1`; nothing should pull
   from Hugging Face at runtime (note in `docker-compose.yml`).
 - Confirm Postgres, TEI and vLLM are all hosted in-country, not just the app.
@@ -778,7 +848,14 @@ and is figure-checked like the rest.
 **The system prompt is in Mongolian.** Prompting in English and expecting
 Mongolian output is the biggest driver of code-switching, which is a documented
 weakness for low-resource languages and hits Mongolian particularly hard.
-`ScriptGuard` catches what the prompt doesn't.
+`ScriptGuard` catches what the prompt doesn't: the validator refuses an
+answer whose prose has letters of a script other than Cyrillic and Latin,
+four Latin words in a row or mostly Latin letters, Russian function words
+(two, or one in a long sentence without ө or ү), or 200 Cyrillic letters
+without one ө or ү. Links, e-mail addresses and domains are taken out first,
+and a name or an abbreviation in Latin letters passes. Each rule was measured
+on the corpus: no Russian function word occurs in it, and no sentence of 200
+Cyrillic letters lacks both ө and ү.
 
 **PII is redacted at the boundary.** People paste plate numbers and register
 numbers when describing an accident. Хүний хувийн мэдээлэл хамгаалах тухай хууль
@@ -1189,15 +1266,53 @@ the penalty parser.
     step shown while it waits, then the refusal card, no console error. **Not
     checked: an answer that is right.** None of the three was.
 
-Not fixed yet: the backend sets no limit on an answer's length (`llm-cpu` has
-its own), so a model that does not stop writes to the end of the context;
-`searchLaw`'s eight hits are 7,000 of a prompt's 11,400 tokens;
-`searchLaw` still cuts each chunk at 1,200 characters and cites
-a sub-chunk by its first part; the owner login still defaults to the
-password `traffic` (set `DB_PASSWORD`); containers started from an older
-compose file keep their old port bindings until recreated; staff sign-in has
-no second factor; `ScriptGuard` is unwritten; the citizen site's help and
-privacy wording is a draft, and its Дүрэм and Торгууль tabs are not built.
+21. **The backend set no limit on an answer's length.** A model that did not
+    stop wrote to the end of the context (34 minutes on `llm-cpu` before it
+    was stopped by hand). Every round is now cut at 3,072 tokens
+    (`spring.ai.openai.chat.options.max-tokens`, sent as `max_tokens`), and an
+    answer the model server reports as cut (`finish_reason: length`) is
+    refused even when what was written happens to parse. Checked:
+    `ChatFlowDbTest` (every request carries the limit; a cut answer is
+    refused with no penalty served).
+22. **An answer that drifted out of Mongolian was served.** `ScriptGuard`
+    (see "The system prompt is in Mongolian") is now part of the validator's
+    checks on every prose field, and `GenerationProbeTest` reports its
+    verdict. Checked: `ScriptGuardTest` (real provisions and answers pass,
+    with names, abbreviations and links; Russian, English, Latin-script
+    Mongolian, Chinese and long Cyrillic without ө/ү are refused) and
+    `AnswerValidatorTest` (2 new cases; the refusal reason names the rule,
+    never the text).
+23. **The citizen site had no Дүрэм and Торгууль tabs.** Both are built
+    from the stored law, as described under "Citizen site", from
+    `GET /api/rules` and `GET /api/fines`. Checked: `LawBooksTest`
+    (sub-chunks back in order, the repeated heading removed, parts found
+    with a letter read as a digit, every sanction placed and priced),
+    `LawDbTest` against the loaded corpus (27 chapters, every clause once
+    and in order; every row of the five articles under its part, 1,000₮ a
+    unit; with the gate on only signed-off rows), `SecurityTest` (open to
+    read, shut to anything else, cached 10 minutes and 1 minute), and the
+    site's Vitest suite (9 new tests).
+24. **Staff signed in with a password alone.** Every account now signs in
+    with a code from an authenticator app too ("Second sign-in factor"),
+    with migration 009. Checked: `TotpTest` (RFC 6238's own test values),
+    `SecurityTest` (11 new cases: nothing signed in after the password, a
+    wrong code, a code used twice, five minutes, a password changed between
+    the steps, setting up with the first code, sessions ended by a reset or a
+    new factor and sessions saved before 009, wrong codes limited per account
+    from four addresses, the reset only by a super-admin and not of one),
+    `AdminDbTest` against the schema (set up once, used once, reset only by an
+    active super-admin, recorded, and nothing else writable by the backend's
+    role), and the admin site's Vitest suite (4 new tests, the QR code
+    among them).
+
+Not fixed yet: `searchLaw`'s eight hits are 7,000 of a prompt's 11,400
+tokens; `searchLaw` still cuts each chunk at 1,200 characters and cites a
+sub-chunk by its first part; the owner login still defaults to the password
+`traffic` (set `DB_PASSWORD`); containers started from an older compose file
+keep their old port bindings until recreated; the citizen site's help and
+privacy wording is a draft; with the review gate on (the default) and no row
+signed off, Торгууль shows the law's text and no amount, and the chat answers
+no fine.
 
 ## Version notes
 
