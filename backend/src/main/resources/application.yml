@@ -112,3 +112,9 @@ spring:
         options:
           model: Qwen/Qwen3-8B
           temperature: 0.2
+          # Where the model's writing is cut, every round of an answer. A
+          # model that does not stop otherwise writes to the end of its
+          # context and holds the server all that time (README, "Generation on
+          # a CPU": an hour there). A whole answer was 1,200 tokens; one cut
+          # here is refused (ChatService). Env: SPRING_AI_OPENAI_CHAT_OPTIONS_MAX_TOKENS.
+          max-tokens: 3072

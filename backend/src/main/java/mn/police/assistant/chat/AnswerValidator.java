@@ -35,6 +35,9 @@ import java.util.stream.Stream;
  *       That is where an option's "costs 50 000₮", or a fine read out of a
  *       neighbouring provision, would otherwise bypass the structured check
  *       entirely.</li>
+ *   <li>Each of those prose fields is in Mongolian ({@link ScriptGuard}): a
+ *       model drifting into Russian, English or Chinese mid-answer is
+ *       refused, not served to someone who may not read it.</li>
  * </ul>
  *
  * <p>A citation is shown to the citizen as the law itself, so what it says
@@ -115,6 +118,10 @@ public final class AnswerValidator {
 
         String prose = proseFigures(a, ledger);
         if (prose != null) return Result.fail(prose);
+        for (String text : proseFields(a)) {
+            String drift = ScriptGuard.problem(text);
+            if (drift != null) return Result.fail("not Mongolian: " + drift);
+        }
 
         return new Result(a.withSanctions(penalty, List.copyOf(deadlines))
                 .withCitations(List.copyOf(citations)), null);

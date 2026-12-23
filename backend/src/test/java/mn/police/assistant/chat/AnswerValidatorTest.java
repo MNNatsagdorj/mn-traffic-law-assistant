@@ -276,6 +276,33 @@ class AnswerValidatorTest {
     }
 
     @Test
+    void anAnswerThatDriftsOutOfMongolianIsRefused() {
+        var russian = AnswerValidator.validate(answer(null, List.of(), null, List.of(cite("zorchil:14.7:p1")),
+                "Вы можете обжаловать постановление в течение пяти рабочих дней."), ledger);
+        assertThat(russian.reason()).isEqualTo("not Mongolian: Russian words");
+
+        Option english = new Option("Гомдол гаргах", "You can file an appeal with the court.", "…", null,
+                List.of("zorchil:14.7:p1"));
+        var drift = AnswerValidator.validate(answer(null, List.of(), List.of(english),
+                List.of(cite("zorchil:14.7:p1")), "Гомдол гаргаж болно."), ledger);
+        assertThat(drift.reason()).startsWith("not Mongolian:");
+
+        var chinese = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
+                "Энэ заалт 酒后驾驶 тухай.")), ledger);
+        assertThat(chinese.reason()).isEqualTo("not Mongolian: letters of the han script");
+        // The reason names the rule, never the text: it is logged, and the text restates the question.
+        assertThat(chinese.reason()).doesNotContain("酒");
+    }
+
+    @Test
+    void mongolianWithANameOrALinkIsServed() {
+        var r = AnswerValidator.validate(answer(null, List.of(), null, List.of(cite("zorchil:14.7:p1")),
+                "Toyota Prius-аар зам тээврийн осол гаргасан гэж ойлголоо. Дэлгэрэнгүйг "
+                        + "https://legalinfo.mn/mn/detail?lawId=12695 хаягаас, мэдэгдлийг SMS-ээр авна."), ledger);
+        assertThat(r.reason()).isNull();
+    }
+
+    @Test
     void optionLinkedToAnUnknownDeadlineIsRefused() {
         Option o = new Option("Гомдол", "…", "…", 999L, List.of("zorchil:14.7:p1"));
         var r = AnswerValidator.validate(answer(null, List.of(), List.of(o),

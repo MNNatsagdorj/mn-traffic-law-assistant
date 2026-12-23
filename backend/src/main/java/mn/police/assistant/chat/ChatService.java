@@ -7,6 +7,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -128,22 +130,28 @@ public class ChatService {
     public AnswerContract answer(String question, String clientAddress, Consumer<ToolLedger.Step> progress) {
         long started = System.nanoTime();
         ToolLedger ledger = new ToolLedger(progress);
-        String raw;
+        ChatResponse response;
         try {
             // Format instructions are appended as plain text, not through a
             // template parameter: the question is user input, and a user's
             // "{" must never reach the template renderer.
-            raw = client.prompt()
+            response = client.prompt()
                     .user(question + "\n\n" + formatInstructions())
                     .toolContext(Map.of(ToolLedger.KEY, ledger))
                     .call()
-                    .content();
+                    .chatResponse();
         } catch (RuntimeException e) {
             throw new ModelUnavailableException(e);
         }
         ledger.step(ToolLedger.Step.CHECKING);
 
-        AnswerValidator.Result r = AnswerValidator.validate(parse(raw), ledger);
+        Generation g = response == null ? null : response.getResult();
+        String raw = g == null || g.getOutput() == null ? null : g.getOutput().getText();
+        // Cut at max-tokens: refused even when what was written happens to
+        // parse, because the part that would have followed is unknown.
+        AnswerValidator.Result r = cutShort(g)
+                ? AnswerValidator.Result.fail("answer cut at the token limit")
+                : AnswerValidator.validate(parse(raw), ledger);
         AnswerContract served;
         if (!r.ok()) {
             // The reason is safe to log: it holds figures and chunk ids, never
@@ -196,6 +204,12 @@ public class ChatService {
                 sink.error(e);
             }
         }).subscribeOn(Schedulers.boundedElastic(), false);
+    }
+
+    /** The model stopped because it reached max-tokens, not because it had finished. */
+    static boolean cutShort(Generation g) {
+        return g != null && g.getMetadata() != null
+                && "length".equalsIgnoreCase(g.getMetadata().getFinishReason());
     }
 
     AnswerContract parse(String raw) {

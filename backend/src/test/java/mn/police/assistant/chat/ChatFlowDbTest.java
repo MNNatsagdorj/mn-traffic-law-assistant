@@ -54,6 +54,8 @@ class ChatFlowDbTest {
     /** Turns the faithful answer into whatever this test wants the model to say. */
     static volatile UnaryOperator<ObjectNode> distort = a -> a;
     static volatile String wrapper = "%s";
+    /** Why the stand-in says it stopped writing the answer. */
+    static volatile String finish = "stop";
     static final HttpServer llm = startStub();
 
     @DynamicPropertySource
@@ -92,6 +94,7 @@ class ChatFlowDbTest {
         requests.clear();
         distort = a -> a;
         wrapper = "%s";
+        finish = "stop";
         // A fixed unit vector: the dense arm returns something, the lexical
         // arm does the work. Retrieval quality is not under test here.
         float[] v = new float[1024];
@@ -120,6 +123,8 @@ class ChatFlowDbTest {
         // User input with braces reaches the model verbatim: no template rendering.
         assertThat(user).contains("{x}").contains("JSON");
         assertThat(systemText(first)).endsWith("/no_think");
+        // Every round carries the limit on how much the model may write.
+        assertThat(requests).allSatisfy(r -> assertThat(r.path("max_tokens").asInt()).isEqualTo(3072));
         // ToolContext is injected by Spring AI, never offered to the model.
         assertThat(first.get("tools").toString())
                 .contains("calculatePenalty").doesNotContain("toolContext").doesNotContain("ToolContext");
@@ -149,6 +154,15 @@ class ChatFlowDbTest {
             return a;
         };
         assertThat(chat.answer("Согтуу жолоодсон").confidence()).isEqualTo(Confidence.INSUFFICIENT);
+    }
+
+    @Test
+    void anAnswerCutAtTheTokenLimitIsRefusedEvenWhenItParses() {
+        // The faithful answer, whole, but the server says it ran out of tokens.
+        finish = "length";
+        AnswerContract a = chat.answer("Согтуу жолоодсон");
+        assertThat(a.confidence()).isEqualTo(Confidence.INSUFFICIENT);
+        assertThat(a.penalty()).isNull();
     }
 
     @Test
@@ -331,7 +345,7 @@ class ChatFlowDbTest {
     }
 
     static ObjectNode message(String content) {
-        ObjectNode r = envelope("stop");
+        ObjectNode r = envelope(finish);
         ((ObjectNode) r.get("choices").get(0).get("message")).put("content", content);
         return r;
     }

@@ -161,7 +161,8 @@ class GenerationProbeTest {
                     """, p.id(), p.q(), promptTok, genTok, secs, genTok / secs,
                     a != null ? "yes" : "NO (" + parseError + ")",
                     verdict.ok() ? "ACCEPTED" : "REFUSED: " + verdict.reason(),
-                    script(prose), prose,
+                    script(prose) + ", ScriptGuard: " + java.util.Objects.requireNonNullElse(
+                            ScriptGuard.problem(prose), "Mongolian"), prose,
                     content.substring(0, Math.min(600, content.length()))));
             System.out.println(report.get(report.size() - 1));
             Files.writeString(Path.of(System.getenv("IT_PROBE_FILE") + ".report.md"),
