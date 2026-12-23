@@ -36,6 +36,13 @@ app:
     # only. 0 because every weight tried ranked worse than dense alone on the
     # synthetic sets (README, 2026-12-22). Re-tune on real questions.
     lexical-weight: 0.0
+    # How much law text one tool call hands the model. It reads all of it
+    # again before it writes: cheap on a GPU, most of the wait on a CPU, where
+    # a longer context also slows every word written after it. The profile
+    # "cpu" (application-cpu.yml) lowers these for llm-cpu.
+    search-hits: 8       # hits per searchLaw (recall@5 0.727, @10 0.800: README)
+    hit-chars: 1200      # characters kept of each hit
+    article-chars: 0     # one getArticle, all its chunks together; 0 = the whole article
   llm:
     # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
     # roughly doubles latency; ChatService strips a <think> block either way.

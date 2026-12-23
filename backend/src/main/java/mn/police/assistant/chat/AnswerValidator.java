@@ -47,9 +47,11 @@ import java.util.stream.Stream;
  * <ul>
  *   <li>Its law and article are read from the chunk id (always
  *       {@code law:article[:part]}), whatever the model wrote next to it.</li>
- *   <li>Its quote is kept only when it is, word for word, in the text the
- *       tool returned for that chunk; otherwise it is removed. A paraphrase
- *       in quotation marks would be read as the wording of the law.</li>
+ *   <li>Its quote is the model's only when it is, word for word, in the text
+ *       the tool returned for that chunk; otherwise it is the opening of that
+ *       text ({@link #opening}). A paraphrase in quotation marks would be
+ *       read as the wording of the law. The model is no longer asked for a
+ *       quote at all (ChatService.modelFormat), so the opening is the rule.</li>
  * </ul>
  */
 public final class AnswerValidator {
@@ -128,18 +130,43 @@ public final class AnswerValidator {
     }
 
     /**
-     * The citation with its law and article taken from the chunk id and its
-     * quote dropped unless it is the returned text verbatim.
+     * The citation with its law and article taken from the chunk id, and as
+     * its quote the model's only when it is the returned text verbatim, else
+     * the opening of that text.
      */
     static Citation asRecorded(Citation c, ToolLedger ledger) {
         String[] id = c.chunkId().split(":", 3);
         boolean wellFormed = id.length >= 2 && !id[0].isBlank() && !id[1].isBlank();
-        String quote = verbatim(c.quote(), ledger.chunkText(c.chunkId()).orElse(null))
-                ? c.quote().strip() : null;
+        String text = ledger.chunkText(c.chunkId()).orElse(null);
+        String quote = verbatim(c.quote(), text) ? c.quote().strip() : opening(text);
         return new Citation(c.chunkId(),
                 wellFormed ? id[0] : c.lawId(),
                 wellFormed ? id[1] : c.article(),
                 quote, c.whyRelevant());
+    }
+
+    /** Characters of a provision shown under a citation the model did not quote. */
+    static final int OPENING_CHARS = 280;
+    /** The line the loader puts before a chunk: "7.3 дугаар зүйл. …", "Нэг. Нийтлэг үндэслэл > 1.2". */
+    private static final Pattern HEADING_LINE = Pattern.compile("(?:дугаар|дүгээр) зүйл\\.|\\S > \\S");
+
+    /**
+     * The start of the text a tool returned for a chunk, cut at a word near
+     * {@link #OPENING_CHARS}: the law's own words by construction, written by
+     * no model. The model is not asked to quote (copying provisions out was
+     * most of what it wrote, minutes of it on a CPU). The heading line is left
+     * out: the citation's label already names the article. Null when no text
+     * was returned for the chunk.
+     */
+    static String opening(String text) {
+        if (text == null || text.isBlank()) return null;
+        String body = text.strip();
+        int nl = body.indexOf('\n');
+        if (nl > 0 && HEADING_LINE.matcher(body.substring(0, nl)).find()) body = body.substring(nl + 1).strip();
+        if (body.isEmpty()) return null;
+        if (body.length() <= OPENING_CHARS) return body;
+        int cut = body.lastIndexOf(' ', OPENING_CHARS);
+        return body.substring(0, cut > OPENING_CHARS / 2 ? cut : OPENING_CHARS).strip() + "…";
     }
 
     // The model's way of leaving words out of a quotation.

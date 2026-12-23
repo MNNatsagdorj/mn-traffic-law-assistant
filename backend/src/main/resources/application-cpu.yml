@@ -1,0 +1,33 @@
+# Profile "cpu": the backend against llm-cpu, the 4-bit Qwen3-4B on llama.cpp
+# with no GPU (README, "A model on the CPU"). With the local profile:
+#   SPRING_PROFILES_ACTIVE=local,cpu java -jar backend/target/traffic-assistant-0.1.0.jar
+#
+# On a 6-core desktop CPU the model reads 25-40 tokens a second and writes
+# 1.5-4, slower the longer the context. Law text handed back by the tools was
+# most of that context (8 hits of up to 1,200 characters, ~5,000 tokens per
+# search; an article of Зөрчлийн тухай хууль, up to 29,000 characters), so
+# here the tools hand back less. Fewer hits miss more (recall@5 0.727 against
+# 0.800 at 10 on the synthetic set): a trade made only for this profile.
+#
+# The 4B also falls into loops: asked for the answer's JSON it wrote the same
+# sentence into every field until the token limit (GenerationProbeTest, p012,
+# 1,800 tokens). Qwen's card warns that near-greedy decoding does this and
+# gives temperature 0.7, top-p 0.8 for its non-thinking mode, so those
+# replace 0.2 here. A short answer in this format is 300-600 tokens; the cap
+# at 1,024 bounds the writing at about six minutes, and an answer cut there
+# is refused as any cut answer is.
+spring:
+  ai:
+    openai:
+      chat:
+        options:
+          model: Qwen/Qwen3-4B
+          temperature: 0.7
+          top-p: 0.8
+          max-tokens: 1024
+
+app:
+  retrieval:
+    search-hits: 5
+    hit-chars: 700
+    article-chars: 3000

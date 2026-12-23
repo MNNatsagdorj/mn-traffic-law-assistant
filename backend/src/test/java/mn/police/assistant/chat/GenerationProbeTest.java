@@ -76,7 +76,9 @@ class GenerationProbeTest {
     void dumpSearchHits() throws IOException {
         JdbcClient jdbc = jdbc();
         var emb = new EmbeddingClient(RestClient.builder(), System.getenv("IT_TEI_URL"), 1024);
-        var tools = new LawTools(new HybridRetriever(new ChunkRepository(jdbc), emb), new PenaltyRepository(jdbc), false, false);
+        // IT_SEARCH_HITS, IT_HIT_CHARS: the app.retrieval budget to dump with (8, 1200; "cpu": 5, 700).
+        var tools = new LawTools(new HybridRetriever(new ChunkRepository(jdbc), emb), new PenaltyRepository(jdbc), false, false,
+                envInt("IT_SEARCH_HITS", 8), envInt("IT_HIT_CHARS", 1200), 0);
         Map<String, List<SearchHit>> out = new LinkedHashMap<>();
         for (Probe p : PROBES) out.put(p.id(), tools.searchLaw(p.q(), null, null));
         M.writerWithDefaultPrettyPrinter().writeValue(Path.of(System.getenv("IT_PROBE_FILE")).toFile(), out);
@@ -93,8 +95,8 @@ class GenerationProbeTest {
                 .requestFactory(new org.springframework.http.client.JdkClientHttpRequestFactory(
                         java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()))
                 .build();
-        String system = ChatService.systemPrompt(false, LawTools.DISCLAIMER_MN, true);
-        String format = new BeanOutputConverter<>(AnswerContract.class).getFormat();
+        String system = ChatService.systemPrompt(false, true);
+        String format = ChatService.modelFormat(new BeanOutputConverter<>(AnswerContract.class));
         String only = System.getenv("IT_PROBE_ONLY");
 
         List<String> report = new ArrayList<>();
@@ -168,6 +170,11 @@ class GenerationProbeTest {
             Files.writeString(Path.of(System.getenv("IT_PROBE_FILE") + ".report.md"),
                     String.join("\n", report));
         }
+    }
+
+    static int envInt(String name, int otherwise) {
+        String v = System.getenv(name);
+        return v == null || v.isBlank() ? otherwise : Integer.parseInt(v.strip());
     }
 
     static List<String> proseOf(AnswerContract a) {

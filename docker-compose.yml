@@ -130,7 +130,7 @@ services:
     profiles: ["cpu"]
 
   # Spring Boot backend (backend/Dockerfile). Needs db loaded (init.sql +
-  # 002–008 + embed_load.py), tei, and an OpenAI-compatible model server:
+  # 002–009 + embed_load.py), tei, and an OpenAI-compatible model server:
   #   docker compose --profile app up -d backend
   # It logs in as traffic_app, not as the owner (007_app_role.sql), with
   # APP_DB_PASSWORD: the password given with \password traffic_app. Left
@@ -153,6 +153,9 @@ services:
       SPRING_AI_OPENAI_API_KEY: ${LLM_API_KEY:-not-needed}
       # The name sent to the model server and written to the question log.
       SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL: ${LLM_MODEL:-Qwen/Qwen3-8B}
+      # BACKEND_PROFILES=cpu against llm-cpu: the tools hand the model less
+      # law text (application-cpu.yml; README, "Generation on a CPU").
+      SPRING_PROFILES_ACTIVE: ${BACKEND_PROFILES:-}
       APP_PII_KEY: ${APP_PII_KEY:-}
       APP_PII_KEY_ID: ${APP_PII_KEY_ID:-k1}
       APP_PII_OLD_KEYS: ${APP_PII_OLD_KEYS:-}

@@ -312,7 +312,7 @@ no citation) is shown as a refusal, without amounts or deadlines.
 
 The card computes nothing: it formats the backend's figures and labels where
 each part comes from. A quote is shown as "Хуулийн бичвэрээс" only because the
-backend dropped any quote it could not find in the provision; the model's
+backend writes it from the provision's own text, not the model; the model's
 explanation is labelled "Туслахын тайлбар"; an amount that no official signed
 off is headed «Тооцоолсон шийтгэлийн хэмжээ» and says so.
 
@@ -420,11 +420,22 @@ further than the container.
 docker compose --profile cpu up -d llm-cpu   # first start fetches the weights into the llmmodels volume
 curl -s http://127.0.0.1:8000/health         # {"status":"ok"} once the model is loaded
 
-# The backend has to be told the model's name. Outside compose:
-export SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL=Qwen/Qwen3-4B
+# The backend against it, with the profile "cpu" (application-cpu.yml): it
+# names the model and has the tools hand the model less law text. Outside compose:
+SPRING_PROFILES_ACTIVE=local,cpu java -jar backend/target/traffic-assistant-0.1.0.jar
 # In compose:
-LLM_MODEL=Qwen/Qwen3-4B LLM_BASE_URL=http://llm-cpu:8080 docker compose --profile app up -d backend
+BACKEND_PROFILES=cpu LLM_MODEL=Qwen/Qwen3-4B LLM_BASE_URL=http://llm-cpu:8080 docker compose --profile app up -d backend
 ```
+
+The profile "cpu" sets `app.retrieval`: 5 search hits instead of 8, 700
+characters of each instead of 1,200, and at most 3,000 characters of an
+article from `getArticle` instead of all of it (14.7 is 15,400, 1.8 of
+Зөрчил шалган шийдвэрлэх тухай хууль 29,300). Fewer hits miss more: on the
+synthetic set recall@5 is 0.727 against 0.800 at 10. That trade is made for
+this profile only; the defaults are unchanged. It also samples as Qwen's
+card advises for its non-thinking mode (temperature 0.7, top-p 0.8, not 0.2:
+near-greedy decoding sent the 4B into loops) and caps an answer at 1,024
+tokens (3,072 elsewhere), about six minutes of writing here.
 
 llama.cpp answers under any name; the name is what `qa_log.model` records.
 Compose reads `LLM_CPU_THREADS` (default 6: the physical cores),
@@ -463,8 +474,8 @@ cost twice: five minutes to read, and every token of the answer after them
 comes at a third of the speed. Threads (6 or 12) and flash attention (on or
 off) changed nothing worth having on a 3,100-token prompt: 33–41 tokens a
 second read, 4.5–6.6 written. Fewer or shorter hits should, by these
-figures; that changes what the model is given, belongs with the 8B's
-evaluation, and was not tried.
+figures: the profile "cpu" now hands back less (above; measured below). The
+defaults stay as they are until the 8B's evaluation says otherwise.
 
 What the 4B did with it. The first answer passed the validator and was
 wrong. `calculatePenalty` had returned 400 units for drunk driving (14.7 part
@@ -479,6 +490,29 @@ over in 277 s because the model went straight to `getDeadlines` and never
 searched: the page showed that step after 144 s, the answer was refused as
 ungrounded (no citation, or the model's own `INSUFFICIENT`), and the page
 showed the refusal.
+
+**With the profile "cpu", measured the same day**, same PC, asking «Сая зам
+тээврийн осол гарлаа, одоо яах ёстой вэ?» through `/api/chat/stream`. Asked
+before the profile existed, that question took 45 minutes: the answer ran to
+the 3,072-token limit in 37.6 minutes, at 1.36 tokens a second with 14,500
+tokens of context, and was refused as cut. With the profile, twice:
+
+| | Run 1 (server just restarted) | Run 2 |
+|---|---|---|
+| Round 1: system prompt, tools, question, format; writes the `searchLaw` call | 3,706 tokens read in 80 s, 40 written in 8 s | 4 read (the rest still cached), 40 written in 8 s |
+| Round 2: five search hits; writes the `calculatePenalty` call | 2,752 read in 89 s, 44 written in 15 s | 2,752 in 88 s, 44 in 14 s |
+| Round 3: the penalty; writes the `getDeadlines` call | 132 read, 31 written: 16 s | the same |
+| Round 4: the deadlines; writes the answer | 598 tokens in 215 s, 2.77 a second | 375 tokens in 133 s, 2.81 a second |
+| Whole question | 435 s, answer served | 271 s, refused: the model's own `INSUFFICIENT` |
+
+Writing is twice as fast because the context stays under 7,000 tokens, and
+the answer is shorter because the model no longer copies provisions out.
+Before the last two changes (quotes still asked for, temperature 0.2) a run
+took 285 s and the model wrote 66 tokens of no JSON at all; replaying the
+last round (`GenerationProbeTest`, p012) it copied whole provisions into
+`quote`, and without `quote` it wrote one sentence into every field until
+the limit. Whether the 4B answers is still a coin toss, and when it answers
+it is often wrong (above).
 
 So: use `llm-cpu` to see the chain work and to build against real waits.
 Judge answers with `GenerationProbeTest#probe` on the GPU.
@@ -552,6 +586,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     */*Repository             every SQL statement, one class per package
   src/main/resources/application.yml       app.review.gate / app.branding.official switches
   src/main/resources/application-local.yml port 8088, plain-http cookie, API docs on
+  src/main/resources/application-cpu.yml   against llm-cpu: Qwen3-4B, less law text per tool call, answers capped
 
 api/openapi.json          the API as the sites see it; written by OpenApiSpecTest
 web-admin/                admin site (React + TypeScript + Vite + Tailwind):
@@ -837,13 +872,16 @@ validator is what makes them safe.
 
 A citation is held to the same standard, because the site shows it as the
 law. Its law and article are taken from the chunk id, not from what the model
-typed beside it. Its `quote` is served only when it is found word for word in
-the text a tool returned for that chunk (whitespace and surrounding quotation
-marks aside; `…` may join pieces, in the order they occur); otherwise the
-quote is dropped and the citation is served without one. `searchLaw` returns
-at most 1,200 characters of a chunk, so a quote from beyond that is dropped
-unless `getArticle` read the provision too. `whyRelevant` is the model's prose
-and is figure-checked like the rest.
+typed beside it. Its `quote` is the opening of the text a tool returned for
+that chunk (about 280 characters, without the heading line the loader adds):
+the law's words by construction. The model is not asked for a quote, a law or
+an article at all, nor for the disclaimer: they are not in the schema it is
+shown (`ChatService.modelFormat`), because copying provisions out was most of
+what it wrote, and every token is time (minutes of it on a CPU). Should a
+model still write a quote, it is kept only when it is found word for word in
+that text (whitespace and surrounding quotation marks aside; `…` may join
+pieces, in the order they occur). `whyRelevant` is the model's prose and is
+figure-checked like the rest.
 
 **The system prompt is in Mongolian.** Prompting in English and expecting
 Mongolian output is the biggest driver of code-switching, which is a documented
@@ -1304,10 +1342,29 @@ the penalty parser.
     active super-admin, recorded, and nothing else writable by the backend's
     role), and the admin site's Vitest suite (4 new tests, the QR code
     among them).
+25. **A question on `llm-cpu` took 45 minutes and was refused.** Most of the
+    wait was the model reading eight search hits (7,000 tokens, five
+    minutes) and then writing up to 3,072 tokens at 1.4 a second, because
+    that context slowed every token. The profile "cpu" (application-cpu.yml)
+    hands the model 5 hits of 700 characters and at most 3,000 characters of
+    an article, samples as Qwen advises (0.7, top-p 0.8) and caps an answer
+    at 1,024 tokens; `app.retrieval.*` makes the amounts settings, with the
+    old values as defaults. On every profile the model is no longer asked
+    for what the service fills in itself: the disclaimer, a citation's law
+    and article, and its quote, which is now the opening of the cited text
+    (`AnswerValidator.opening`); the prompt asks for a short answer (rule
+    13). The same question now takes 4.5–7 minutes ("Generation on a CPU").
+    Checked: `ChatPromptTest` (the schema the model is shown, an answer
+    without those fields completed by the service, the prompt),
+    `LawToolsTest` (an article within its budget), `AnswerValidatorTest`
+    (the quote: the model's only when verbatim, else the opening without
+    its heading line).
 
-Not fixed yet: `searchLaw`'s eight hits are 7,000 of a prompt's 11,400
-tokens; `searchLaw` still cuts each chunk at 1,200 characters and cites a
-sub-chunk by its first part; the owner login still defaults to the password
+Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
+hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens), and
+cites a sub-chunk by its first part; the format instructions come after the
+question, so the model server's cache cannot keep them from one question to
+the next, and they are read again each time; the owner login still defaults to the password
 `traffic` (set `DB_PASSWORD`); containers started from an older compose file
 keep their old port bindings until recreated; the citizen site's help and
 privacy wording is a draft; with the review gate on (the default) and no row

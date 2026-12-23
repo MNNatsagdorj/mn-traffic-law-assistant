@@ -1,5 +1,9 @@
 package mn.police.assistant.chat;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import mn.police.assistant.qalog.QaLogWriter;
 import mn.police.assistant.tools.LawTools;
 import mn.police.assistant.tools.ProcedureTools;
@@ -75,11 +79,16 @@ public class ChatService {
         9. Торгуулиас зайлсхийх, хууль тойрох зөвлөгөө өгөхгүй.
         10. Хүн бэртсэн, нас барсан, яаралтай тохиолдолд эхлээд эрүүл мэндийн
             болон цагдаагийн тусламж авахыг зөвлөнө.
-        11. Хариулт бүрд дараах анхааруулга хавсаргагдана; үүнийг өөрчилж,
-            товчилж бичихгүй:
-            «%s»
+        11. Хариултын доор тогтсон анхааруулгыг систем өөрөө нэмнэ: та
+            анхааруулга бичихгүй.
         12. penalty, deadlines талбарт хэрэгслийн буцаасан утгыг яг хуулж
             бичнэ. citations-д зөвхөн хэрэгслийн буцаасан chunkId-г бичнэ.
+        13. ТОВЧ бичнэ: хариулт урт байх тусам удаан, уншихад хэцүү.
+            situationSummary 1–2 өгүүлбэр. immediateSteps 4 хүртэл, тус бүр
+            нэг богино өгүүлбэр. options 3 хүртэл; descriptionMn, costMn тус
+            бүр нэг өгүүлбэр. citations 3 хүртэл, whyRelevant нэг богино
+            өгүүлбэр; заалтын бичвэрийг хуулж бичихгүй, систем өөрөө
+            харуулна. Нэг зүйлийг хоёр удаа бичихгүй.
 
         Хэрэглэгч ярианы хэлээр бичдэг ("машин мөргөчихлөө"), хууль албан ёсны
         нэр томьёо хэрэглэдэг ("зам тээврийн осол"). Хайхдаа албан ёсны нэр
@@ -89,11 +98,14 @@ public class ChatService {
     /** Qwen3's soft switch: thinking doubles latency and is not needed here. */
     private static final String NO_THINK = "\n/no_think";
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final ChatClient client;
     private final LawTools lawTools;
     private final QaLogWriter qaLog;
     private final BeanOutputConverter<AnswerContract> converter =
             new BeanOutputConverter<>(AnswerContract.class);
+    private final String format = modelFormat(converter);
 
     public ChatService(ChatModel model, LawTools lawTools,
                        ProcedureTools procedureTools, QaLogWriter qaLog,
@@ -102,18 +114,58 @@ public class ChatService {
         this.lawTools = lawTools;
         this.qaLog = qaLog;
         this.client = ChatClient.builder(model)
-                .defaultSystem(systemPrompt(official, lawTools.disclaimer(), disableThinking))
+                .defaultSystem(systemPrompt(official, disableThinking))
                 .defaultTools(lawTools, procedureTools)
                 .build();
     }
 
-    static String systemPrompt(boolean official, String disclaimer, boolean disableThinking) {
-        return SYSTEM.formatted(official ? INTRO_OFFICIAL : INTRO_INDEPENDENT, disclaimer)
+    static String systemPrompt(boolean official, boolean disableThinking) {
+        return SYSTEM.formatted(official ? INTRO_OFFICIAL : INTRO_INDEPENDENT)
                 + (disableThinking ? NO_THINK : "");
     }
 
     /** The JSON format instructions appended to every question. */
-    String formatInstructions() { return converter.getFormat(); }
+    String formatInstructions() { return format; }
+
+    /**
+     * The format instructions with the answer's schema less the fields the
+     * service fills in itself: the disclaimer (fixed text) and a citation's
+     * law, article and quote (from its chunk id and the text the tool
+     * returned for it, AnswerValidator.asRecorded).
+     * The model is not asked to write what is overwritten: every word it
+     * writes is time, minutes of it on a CPU. Compact, for the same reason.
+     */
+    static String modelFormat(BeanOutputConverter<AnswerContract> converter) {
+        String schema = converter.getJsonSchema();
+        String full = converter.getFormat();
+        try {
+            ObjectNode root = (ObjectNode) JSON.readTree(schema);
+            drop(root, "disclaimer");
+            if (!(root.at("/properties/citations/items") instanceof ObjectNode citation)) {
+                throw new IllegalStateException("no citation schema at /properties/citations/items");
+            }
+            drop(citation, "lawId");
+            drop(citation, "article");
+            // Copying provisions out was most of what the model wrote: the
+            // service shows the cited text's opening instead.
+            drop(citation, "quote");
+            if (!full.contains(schema)) throw new IllegalStateException("the format does not hold its schema");
+            return full.replace(schema, JSON.writeValueAsString(root));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void drop(ObjectNode object, String property) {
+        if (!(object.get("properties") instanceof ObjectNode properties) || properties.remove(property) == null) {
+            throw new IllegalStateException("no property " + property + " in the answer schema");
+        }
+        if (object.get("required") instanceof ArrayNode required) {
+            for (int i = required.size() - 1; i >= 0; i--) {
+                if (property.equals(required.get(i).asText())) required.remove(i);
+            }
+        }
+    }
 
     public AnswerContract answer(String question) {
         return answer(question, null, null);

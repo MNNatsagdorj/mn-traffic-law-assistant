@@ -23,9 +23,10 @@ import java.util.List;
  * {@code deadlines} are replaced by the objects the tools actually returned
  * during the request, and an answer whose numbers or citations do not trace
  * to a tool result is refused (see {@link AnswerValidator}). A citation's law
- * and article are read from its chunk id, and its quote is kept only when it
- * is the cited text word for word. {@code disclaimer} is overwritten with the
- * configured text.
+ * and article are read from its chunk id, and its quote is the opening of the
+ * cited text. {@code disclaimer} is overwritten with the configured text.
+ * The model is not shown the fields the service fills in (the disclaimer, a
+ * citation's law, article and quote: ChatService.modelFormat).
  */
 public record AnswerContract(
 

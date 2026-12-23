@@ -7,9 +7,11 @@ import mn.police.assistant.tools.PenaltyRepository.Row;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -81,13 +83,38 @@ public class LawTools {
     private final boolean gate;
     private final boolean official;
 
+    /**
+     * How much law text one tool call hands the model (app.retrieval.*). The
+     * model reads every character again before it writes: on a GPU that is
+     * cheap, on a CPU it is most of the wait, and a longer context also makes
+     * every word it then writes slower. The profile "cpu" lowers these.
+     */
+    private final int searchHits;
+    private final int hitChars;
+    /** All the chunks of one getArticle together; 0 = the whole article. */
+    private final int articleChars;
+
+    public LawTools(HybridRetriever retriever, PenaltyRepository penalties, boolean gate, boolean official) {
+        this(retriever, penalties, gate, official, 8, 1200, 0);
+    }
+
+    @Autowired
     public LawTools(HybridRetriever retriever, PenaltyRepository penalties,
                     @Value("${app.review.gate:true}") boolean gate,
-                    @Value("${app.branding.official:false}") boolean official) {
+                    @Value("${app.branding.official:false}") boolean official,
+                    @Value("${app.retrieval.search-hits:8}") int searchHits,
+                    @Value("${app.retrieval.hit-chars:1200}") int hitChars,
+                    @Value("${app.retrieval.article-chars:0}") int articleChars) {
+        if (searchHits < 1 || hitChars < 100 || articleChars < 0) {
+            throw new IllegalArgumentException("app.retrieval: search-hits >= 1, hit-chars >= 100, article-chars >= 0");
+        }
         this.retriever = retriever;
         this.penalties = penalties;
         this.gate = gate;
         this.official = official;
+        this.searchHits = searchHits;
+        this.hitChars = hitChars;
+        this.articleChars = articleChars;
     }
 
     public String disclaimer() {
@@ -110,9 +137,9 @@ public class LawTools {
             ToolContext toolContext) {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.SEARCH);
-        List<SearchHit> hits = retriever.search(query, laws, 8).stream()
+        List<SearchHit> hits = retriever.search(query, laws, searchHits).stream()
                 .map(c -> new SearchHit(c.chunkId(), c.lawId(), c.article(),
-                        c.citation(), truncate(c.text()), c.lastAmendedYear()))
+                        c.citation(), cut(c.text(), hitChars), c.lastAmendedYear()))
                 .toList();
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
@@ -130,12 +157,39 @@ public class LawTools {
             ToolContext toolContext) {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.ARTICLE);
-        List<SearchHit> hits = retriever.getArticle(law, article).stream()
+        List<SearchHit> hits = withinBudget(retriever.getArticle(law, article).stream()
                 .map(c -> new SearchHit(c.chunkId(), c.lawId(), c.article(),
                         c.citation(), c.text(), c.lastAmendedYear()))
-                .toList();
+                .toList(), articleChars);
+        // What the model was shown, so a quote is checked against that.
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
+    }
+
+    /** A chunk shorter than this is not worth starting once the budget is nearly spent. */
+    private static final int MIN_PIECE = 200;
+
+    /**
+     * The chunks of an article, in order, until {@code budget} characters:
+     * the one that crosses it is cut, the rest are left out. 0 = no budget.
+     */
+    static List<SearchHit> withinBudget(List<SearchHit> hits, int budget) {
+        if (budget <= 0) return hits;
+        List<SearchHit> out = new ArrayList<>();
+        int left = budget;
+        for (SearchHit h : hits) {
+            if (h.text().length() <= left) {
+                out.add(h);
+                left -= h.text().length();
+            } else {
+                if (left >= MIN_PIECE || out.isEmpty()) {
+                    out.add(new SearchHit(h.chunkId(), h.lawId(), h.article(), h.citation(),
+                            cut(h.text(), Math.max(left, MIN_PIECE)), h.lastAmendedYear()));
+                }
+                break;
+            }
+        }
+        return List.copyOf(out);
     }
 
     /**
@@ -268,8 +322,8 @@ public class LawTools {
                 + "police office directly. Do not attempt a legal answer.";
     }
 
-    private static String truncate(String s) {
-        return s.length() <= 1200 ? s : s.substring(0, 1200) + "…";
+    static String cut(String s, int chars) {
+        return s.length() <= chars ? s : s.substring(0, chars) + "…";
     }
 
     public record SearchHit(String chunkId, String lawId, String article,

@@ -156,7 +156,7 @@ class AnswerValidatorTest {
     }
 
     @Test
-    void aQuoteIsKeptOnlyWhenItIsTheReturnedTextWordForWord() {
+    void aQuoteIsTheModelsOnlyWhenItIsTheReturnedTextWordForWordElseTheProvisionsOpening() {
         ledger.sawChunk("zorchil:14.7:p7", PART_7);
 
         // Verbatim, across a line break of the page, in the model's own quotation marks.
@@ -171,23 +171,51 @@ class AnswerValidatorTest {
                 "согтуурсан үедээ жолоодсон бол … жолоодох эрхийг нэг жилийн хугацаагаар хасна.", "…")), ledger);
         assertThat(elided.answer().citations().get(0).quote()).isNotNull();
 
-        // The same two pieces the other way round are not what the provision says.
+        // The same two pieces the other way round are not what the provision
+        // says: the provision's own opening is shown instead.
         var rearranged = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
                 "жолоодох эрхийг нэг жилийн хугацаагаар хасна … согтуурсан үедээ жолоодсон бол", "…")), ledger);
         assertThat(rearranged.ok()).isTrue();
-        assertThat(rearranged.answer().citations().get(0).quote()).isNull();
+        assertThat(rearranged.answer().citations().get(0).quote()).isEqualTo(PART_7);
 
         // A paraphrase with a changed amount: served, but not as the law's wording.
         var paraphrase = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
                 "согтуугаар жолоодсон бол хүнийг таван зуун нэгжээр торгоно", "…")), ledger);
         assertThat(paraphrase.ok()).isTrue();
-        assertThat(paraphrase.answer().citations().get(0).quote()).isNull();
+        assertThat(paraphrase.answer().citations().get(0).quote()).isEqualTo(PART_7)
+                .doesNotContain("таван зуун");
 
-        // Too short to prove anything, and a chunk whose text no tool returned.
+        // Too short to prove anything, or no quote at all (the model is no
+        // longer asked for one): the opening. A chunk whose text no tool
+        // returned: nothing.
         assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", "бол", "…")),
-                ledger).answer().citations().get(0).quote()).isNull();
+                ledger).answer().citations().get(0).quote()).isEqualTo(PART_7);
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", null, null, null, "…")),
+                ledger).answer().citations().get(0).quote()).isEqualTo(PART_7);
         assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7",
                 "согтуурсан үедээ жолоодсон бол", "…")), ledger).answer().citations().get(0).quote()).isNull();
+    }
+
+    @Test
+    void theOpeningOfAProvisionLeavesOutItsHeadingLineAndStopsAtAWord() {
+        // The heading line the loader puts before a sub-chunk, of either kind.
+        assertThat(AnswerValidator.opening("7.3 дугаар зүйл. Албадлагын арга хэмжээ авах\n10.Албадан эмчлэх тухай."))
+                .isEqualTo("10.Албадан эмчлэх тухай.");
+        assertThat(AnswerValidator.opening("Нэг. Нийтлэг үндэслэл > 1.2\n1.2. Энэ дүрэмд хэрэглэсэн нэр томьёо."))
+                .isEqualTo("1.2. Энэ дүрэмд хэрэглэсэн нэр томьёо.");
+        // A first line that is the provision itself stays.
+        assertThat(AnswerValidator.opening("17.2. Төмөр замын гарамд ойртон ирсэн жолооч\nхурдаа хасна."))
+                .isEqualTo("17.2. Төмөр замын гарамд ойртон ирсэн жолооч\nхурдаа хасна.");
+        // Long: cut at the last space before the limit, marked.
+        String words = "үг ".repeat(200).strip();
+        String cut = AnswerValidator.opening(words);
+        assertThat(cut).endsWith("үг…").hasSizeLessThanOrEqualTo(AnswerValidator.OPENING_CHARS + 1);
+        assertThat(words).startsWith(cut.substring(0, cut.length() - 1));
+        // Nothing to show.
+        assertThat(AnswerValidator.opening(null)).isNull();
+        assertThat(AnswerValidator.opening(" \n ")).isNull();
+        // A chunk that is its heading alone: that is all there is to show.
+        assertThat(AnswerValidator.opening("14.7 дугаар зүйл. Гарчиг\n ")).isEqualTo("14.7 дугаар зүйл. Гарчиг");
     }
 
     @Test
