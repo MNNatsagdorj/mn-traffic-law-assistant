@@ -1,11 +1,14 @@
 import { NavLink, Outlet } from 'react-router';
 import { AccountMenu } from '../ui/AccountMenu';
 import { Brand } from '../ui/Brand';
+import { SkipLink, useMain } from '../ui/SkipLink';
 
 /** The super-admin's pages: desk accounts and the question log. */
 export function AdminLayout() {
+  const main = useMain();
   return (
     <div className="min-h-screen flex flex-col bg-surface text-ink font-sans">
+      <SkipLink />
       <header className="bg-card border-b border-line shrink-0">
         <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <Brand subtitle="Удирдлага" />
@@ -20,7 +23,7 @@ export function AdminLayout() {
           <Tab to="/admin/questions/access">Үзсэн тэмдэглэл</Tab>
         </nav>
       </header>
-      <main className="flex-1 flex flex-col min-h-0 overflow-y-auto">
+      <main id="main" ref={main} tabIndex={-1} className="flex-1 flex flex-col min-h-0 overflow-y-auto">
         <Outlet />
       </main>
     </div>

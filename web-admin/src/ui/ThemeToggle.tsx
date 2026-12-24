@@ -19,7 +19,7 @@ export function ThemeToggle() {
       type="button"
       aria-pressed={theme === t}
       onClick={() => choose(t)}
-      className={'px-2.5 py-1 text-[11.5px] font-medium rounded-md transition-colors '
+      className={'px-2.5 py-1 text-[12.5px] font-medium rounded-md transition-colors '
         + (theme === t ? 'bg-card text-accent shadow-sm' : 'text-muted hover:text-ink')}
     >
       {label}

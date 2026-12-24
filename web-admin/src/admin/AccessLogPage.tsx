@@ -21,7 +21,7 @@ export function AccessLogPage() {
         <div className="bg-card border border-line rounded-card overflow-x-auto">
           <table className="w-full text-[13.5px] border-collapse">
             <thead>
-              <tr className="text-left text-[11.5px] text-muted border-b border-line">
+              <tr className="text-left text-[12.5px] text-muted border-b border-line">
                 <th className="font-medium px-4 py-2.5">Хэзээ</th>
                 <th className="font-medium px-4 py-2.5">Хэн</th>
                 <th className="font-medium px-4 py-2.5">Асуулт</th>

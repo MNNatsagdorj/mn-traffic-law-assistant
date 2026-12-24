@@ -41,14 +41,14 @@ export function RulesPage() {
       <div className="max-w-[720px] mx-auto space-y-3 pb-6">
         <div className="flex items-start justify-between gap-3 px-0.5">
           <div className="min-w-0">
-            <h2 className="text-[20px] font-bold tracking-[-0.02em]">Замын хөдөлгөөний дүрэм</h2>
-            <p className="text-[12px] text-muted leading-snug">
+            <h2 className="text-[22px] font-bold tracking-[-0.02em]">Замын хөдөлгөөний дүрэм</h2>
+            <p className="text-[14px] text-muted leading-snug">
               Дүрмийн бичвэр бүтнээрээ, бүлгээр нь.{day && <> Бичвэрийг {day}-нд авсан.</>}
             </p>
           </div>
           {url && (
             <a href={url} target="_blank" rel="noopener noreferrer"
-               className="shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-full border border-line bg-card text-[11.5px] font-medium text-muted hover:text-ink transition-colors">
+               className="shrink-0 inline-flex items-center gap-1 h-11 px-3.5 rounded-full border border-line bg-card text-[13px] font-medium text-muted hover:text-ink transition-colors">
               legalinfo.mn <ExternalIcon className="w-3.5 h-3.5" />
             </a>
           )}
@@ -60,14 +60,14 @@ export function RulesPage() {
 
         {data ? (
           <>
-            <p className="tabular text-[11.5px] text-muted px-0.5" aria-live="polite">
+            <p className="tabular text-[13px] text-muted px-0.5" aria-live="polite">
               {needle || chapter ? `Олдсон заалт: ${count}` : `Нийт заалт: ${count}`}
             </p>
             {shown.length === 0 ? (
               <div className="bg-card border border-line rounded-card"><Nothing>Тохирох заалт олдсонгүй.</Nothing></div>
             ) : shown.map(c => (
               <section key={c.heading} className="bg-card border border-line rounded-card overflow-hidden" aria-label={c.heading}>
-                <h3 className="px-4 py-2.5 text-[12.5px] font-semibold text-muted bg-surface border-b border-line">{c.heading}</h3>
+                <h3 className="px-4 py-2.5 text-[14px] font-semibold text-muted bg-surface border-b border-line">{c.heading}</h3>
                 <ul className="divide-y divide-line">
                   {c.clauses.map(cl => <ClauseRow key={cl.article} article={cl.article} text={cl.text} query={deferred} />)}
                 </ul>
@@ -97,14 +97,14 @@ function ClauseRow({ article, text, query }: { article: string; text: string; qu
     <li>
       <details className="group" data-testid="clause">
         <summary className="flex items-start gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface/60 transition-colors">
-          <span className="tabular shrink-0 mt-px text-[11px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{article}</span>
-          <span className="flex-1 min-w-0 text-[13px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
+          <span className="tabular shrink-0 mt-px text-[13px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{article}</span>
+          <span className="flex-1 min-w-0 text-[15px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
             <Preview line={withoutNumber(preview, article)} query={query} />
           </span>
           <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform group-open:rotate-180" />
         </summary>
         {rest && (
-          <p className="px-4 pb-3.5 pl-[3.9rem] -mt-1 text-[13px] leading-[1.65] whitespace-pre-line break-words">
+          <p className="px-4 pb-3.5 pl-[3.9rem] -mt-1 text-[15px] leading-[1.65] whitespace-pre-line break-words">
             <Marked text={rest} query={query} />
           </p>
         )}

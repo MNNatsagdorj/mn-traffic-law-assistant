@@ -50,20 +50,20 @@ export function FinesPage() {
       <div className="max-w-[720px] mx-auto space-y-3 pb-6">
         <div className="flex items-start justify-between gap-3 px-0.5">
           <div className="min-w-0">
-            <h2 className="text-[20px] font-bold tracking-[-0.02em]">Торгууль</h2>
-            <p className="text-[12px] text-muted leading-snug">
+            <h2 className="text-[22px] font-bold tracking-[-0.02em]">Торгууль</h2>
+            <p className="text-[14px] text-muted leading-snug">
               {lawTitle(law) ?? 'Зөрчлийн тухай хууль'}: замын хөдөлгөөнтэй холбоотой зүйл, хэсгүүд.
             </p>
           </div>
           {data && (
-            <span className="tabular shrink-0 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-card border border-line text-muted">
+            <span className="tabular shrink-0 text-[13px] font-medium px-2.5 py-0.5 rounded-full bg-card border border-line text-muted">
               1 нэгж = {grouped(data.mntPerUnit)} ₮
             </span>
           )}
         </div>
 
         {data && (
-          <p className={'rounded-xl border px-3 py-2.5 text-[12px] leading-[1.55] '
+          <p className={'rounded-xl border px-3 py-2.5 text-[14px] leading-[1.55] '
             + (estimated || all.length === 0 ? 'border-amber/30 bg-amber-tint' : 'border-line bg-card text-muted')}
              data-testid="fines-note">
             {data.gated
@@ -87,14 +87,14 @@ export function FinesPage() {
 
         {data ? (
           <>
-            <p className="tabular text-[11.5px] text-muted px-0.5" aria-live="polite">
+            <p className="tabular text-[13px] text-muted px-0.5" aria-live="polite">
               {needle || article ? `Олдсон хэсэг: ${count}` : `Нийт хэсэг: ${count}`}
             </p>
             {shown.length === 0 ? (
               <div className="bg-card border border-line rounded-card"><Nothing>Тохирох заалт олдсонгүй.</Nothing></div>
             ) : shown.map(a => (
               <section key={a.key} className="bg-card border border-line rounded-card overflow-hidden" aria-label={a.title}>
-                <h3 className="px-4 py-2.5 text-[12.5px] font-semibold text-muted bg-surface border-b border-line">{a.title}</h3>
+                <h3 className="px-4 py-2.5 text-[14px] font-semibold text-muted bg-surface border-b border-line">{a.title}</h3>
                 <ul className="divide-y divide-line">
                   {a.parts.map(p => (
                     <PartRow key={p.part ?? 'none'} article={a.article} part={p} gated={data.gated} query={deferred} />
@@ -131,22 +131,22 @@ function PartRow({ article, part, gated, query }: {
     <li>
       <details className="group" data-testid="fine">
         <summary className="flex items-start gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface/60 transition-colors">
-          <span className="tabular shrink-0 mt-px text-[11px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{code}</span>
+          <span className="tabular shrink-0 mt-px text-[13px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{code}</span>
           {/* On a phone the amount goes under the text, which keeps the full width; beside it from sm up. */}
           <span className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
-            <span className="min-w-0 sm:flex-1 text-[13px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
+            <span className="min-w-0 sm:flex-1 text-[15px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
               <Preview line={withoutNumber(preview, part.part)} query={query} />
             </span>
             <span className="sm:shrink-0 sm:text-right">
               {fine ? (
                 <span className="flex flex-wrap items-baseline gap-x-2 sm:block">
-                  <span className="tabular sm:block text-[13.5px] font-bold leading-snug">{fine.amount}</span>
-                  <span className="sm:block text-[10.5px] text-muted leading-snug">
+                  <span className="tabular sm:block text-[16px] font-bold leading-snug">{fine.amount}</span>
+                  <span className="sm:block text-[13px] text-muted leading-snug">
                     {[fine.subject, fine.verified ? null : 'Тооцоолсон'].filter(Boolean).join(' · ')}
                   </span>
                 </span>
               ) : (
-                <span className="block text-[11px] text-muted leading-snug sm:max-w-[7rem]">
+                <span className="block text-[13px] text-muted leading-snug sm:max-w-[7rem]">
                   {gated ? 'Баталгаажаагүй' : 'Дүнг бичвэрээс үзнэ үү'}
                 </span>
               )}
@@ -156,7 +156,7 @@ function PartRow({ article, part, gated, query }: {
         </summary>
         <div className="px-4 pb-3.5 pl-[3.9rem] space-y-2.5">
           {rest && (
-            <p className="-mt-1 text-[13px] leading-[1.65] whitespace-pre-line break-words">
+            <p className="-mt-1 text-[15px] leading-[1.65] whitespace-pre-line break-words">
               <Marked text={rest} query={query} />
             </p>
           )}
@@ -176,7 +176,7 @@ function SanctionRow({ article, sanction }: { article: string; sanction: Sanctio
   const licence = licenceTerm(sanction);
   const detention = detentionTerm(sanction);
   return (
-    <li className="px-3 py-2 text-[12.5px] leading-[1.5] space-y-0.5" data-testid="sanction">
+    <li className="px-3 py-2 text-[14px] leading-[1.5] space-y-0.5" data-testid="sanction">
       <div className="flex items-baseline justify-between gap-3">
         <span className="min-w-0">
           <span className="font-medium">{subject}</span>
@@ -190,7 +190,7 @@ function SanctionRow({ article, sanction }: { article: string; sanction: Sanctio
       {licence && <p><span className="text-muted">Жолоодох эрх хасах: </span>{licence}</p>}
       {detention && <p><span className="text-muted">Эсхүл баривчлах: </span>{detention}</p>}
       {sanction.confiscation && <p className="text-muted">Хураах шийтгэлтэй: юуг хураахыг заалтаас үзнэ үү.</p>}
-      <p className="text-[11px] text-muted">{sanction.verified ? 'Баталгаажуулсан' : 'Тооцоолсон, хянагдаагүй'}</p>
+      <p className="text-[13px] text-muted">{sanction.verified ? 'Баталгаажуулсан' : 'Тооцоолсон, хянагдаагүй'}</p>
     </li>
   );
 }

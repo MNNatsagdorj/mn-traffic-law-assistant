@@ -11,7 +11,7 @@ export function SearchField({ label, placeholder, value, onChange }: {
   label: string; placeholder: string; value: string; onChange: (value: string) => void;
 }) {
   return (
-    <div className="relative flex items-center bg-card border border-line rounded-xl focus-within:border-accent transition-colors">
+    <div className="field-box relative flex items-center bg-card border border-field rounded-xl transition-colors">
       <span className="pl-3.5 text-muted" aria-hidden>
         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
           <circle cx="11" cy="11" r="7" />
@@ -20,7 +20,7 @@ export function SearchField({ label, placeholder, value, onChange }: {
       </span>
       <input type="search" aria-label={label} placeholder={placeholder} value={value}
              onChange={e => onChange(e.target.value)}
-             className="w-full h-10 bg-transparent px-2.5 text-[16px] sm:text-[13.5px] placeholder:text-muted/75 focus:outline-none" />
+             className="w-full h-11 bg-transparent px-2.5 text-[16px] placeholder:text-muted/75 focus:outline-none" />
     </div>
   );
 }
@@ -31,7 +31,7 @@ export function Filter({ label, all, value, options, onChange }: {
 }) {
   return (
     <select aria-label={label} value={value} onChange={e => onChange(e.target.value)}
-            className="w-full h-9 rounded-xl border border-line bg-card px-3 text-[16px] sm:text-[13px] text-ink focus:outline-none focus:border-accent">
+            className="w-full h-11 rounded-xl border border-field bg-card px-3 text-[16px] text-ink">
       <option value="">{all}</option>
       {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
@@ -104,15 +104,15 @@ export function Preview({ line, query }: { line: string; query: string }) {
 }
 
 export function Loading() {
-  return <p className="px-4 py-6 text-center text-[13px] text-muted">Уншиж байна…</p>;
+  return <p className="px-4 py-6 text-center text-[15px] text-muted">Уншиж байна…</p>;
 }
 
 export function ReadFailed({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="px-4 py-6 flex flex-col items-center gap-3 text-center">
-      <p role="alert" className="text-[13px] text-muted">Мэдээллийг уншиж чадсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.</p>
+      <p role="alert" className="text-[15px] text-muted">Мэдээллийг уншиж чадсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.</p>
       <button type="button" onClick={onRetry}
-              className="h-8 px-3 rounded-lg border border-line bg-surface text-[12.5px] font-medium hover:border-accent/50 transition-colors">
+              className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors">
         Дахин оролдох
       </button>
     </div>
@@ -120,5 +120,5 @@ export function ReadFailed({ onRetry }: { onRetry: () => void }) {
 }
 
 export function Nothing({ children }: { children: ReactNode }) {
-  return <p className="px-4 py-6 text-center text-[13px] text-muted">{children}</p>;
+  return <p className="px-4 py-6 text-center text-[15px] text-muted">{children}</p>;
 }

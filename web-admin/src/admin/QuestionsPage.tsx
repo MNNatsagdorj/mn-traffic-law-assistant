@@ -42,7 +42,7 @@ export function QuestionsPage() {
         <div className="bg-card border border-line rounded-card overflow-x-auto">
           <table className="w-full text-[13px] border-collapse">
             <thead>
-              <tr className="text-left text-[11.5px] text-muted border-b border-line">
+              <tr className="text-left text-[12.5px] text-muted border-b border-line">
                 <th className="font-medium px-3 py-2.5">#</th>
                 <th className="font-medium px-3 py-2.5">Хэзээ</th>
                 <th className="font-medium px-3 py-2.5">Итгэл</th>
@@ -61,9 +61,9 @@ export function QuestionsPage() {
                     <span className={q.grounded ? 'text-approve' : 'text-reject'}>
                       {CONFIDENCE[q.confidence ?? ''] ?? q.confidence ?? '—'}
                     </span>
-                    {q.refused && <span className="ml-1.5 text-[11px] text-qa" title="Загварын хариулт шалгалтад тэнцээгүй">· татгалзсан</span>}
+                    {q.refused && <span className="ml-1.5 text-[12px] text-qa" title="Загварын хариулт шалгалтад тэнцээгүй">· татгалзсан</span>}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11.5px] break-all">{(q.citedIds ?? []).join(', ') || '—'}</td>
+                  <td className="px-3 py-2.5 font-mono text-[12.5px] break-all">{(q.citedIds ?? []).join(', ') || '—'}</td>
                   <td className="px-3 py-2.5 tabular text-right whitespace-nowrap">
                     {q.latencyMs != null ? `${(q.latencyMs / 1000).toFixed(1)} с` : '—'}
                   </td>
@@ -121,7 +121,7 @@ function RevealDialog({ row, onOpened, onClose }: { row: api.QuestionRow; onOpen
       <Field label="Үзэх шалтгаан" hint={`${reason.trim().length} / 1000 · дор хаяж ${REASON_MIN}`}>
         <textarea value={reason} onChange={e => setReason(e.target.value)} rows={3} maxLength={1000} required
                   placeholder="Жишээ нь: 12-р сарын 20-ны гомдлын дагуу хариултыг шалгаж байна"
-                  className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-[14px] text-ink focus:outline-none focus:border-accent resize-y" />
+                  className="w-full bg-surface border border-field rounded-lg px-3 py-2 text-[14px] text-ink resize-y" />
       </Field>
     </Dialog>
   );
@@ -153,7 +153,7 @@ function Revealed({ revealed, onClose }: { revealed: api.Revealed; onClose(): vo
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <h3 className="m-0 text-[11.5px] font-semibold text-muted uppercase tracking-wide">{title}</h3>
+      <h3 className="m-0 text-[12.5px] font-semibold text-muted uppercase tracking-wide">{title}</h3>
       {children}
     </div>
   );

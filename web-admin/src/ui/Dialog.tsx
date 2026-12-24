@@ -60,14 +60,14 @@ export function Dialog({ title, description, children, submitLabel, busy, error,
   );
 }
 
-export const FIELD = 'w-full h-10 bg-surface border border-line rounded-lg px-3 text-[14px] focus:outline-none focus:border-accent';
+export const FIELD = 'w-full h-10 bg-surface border border-field rounded-lg px-3 text-[14px]';
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5 text-[12.5px] font-medium text-muted">
       {label}
       {children}
-      {hint && <span className="text-[11.5px] font-normal">{hint}</span>}
+      {hint && <span className="text-[12.5px] font-normal">{hint}</span>}
     </label>
   );
 }

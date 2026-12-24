@@ -1,25 +1,30 @@
 @import "tailwindcss";
 
-/* The design tokens of the citizen-site sample (assistant_ui.html), as
-   semantic colours that switch with the theme, so components name a role
-   (bg-card, text-muted) and never a light/dark pair. */
+/* Semantic colours that switch with the theme, so components name a role
+   (bg-card, text-muted) and never a light/dark pair. The same values as the
+   citizen site (web-citizen/src/index.css, where the palette is explained):
+   ui-ux-pro-max's "Accessible & Ethical" style with the design sample's navy
+   as the brand. Every text colour here is at least 4.5:1 on every background
+   here, in both themes; the field border and the focus ring at least 3:1. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
-  --c-page: #ECECE8;
-  --c-surface: #F7F7F5;
+  --c-page: #E9EDF2;
+  --c-surface: #F8FAFC;
   --c-card: #FFFFFF;
-  --c-elevated: #F7F7F5;
-  --c-line: #E5E5E0;
-  --c-ink: #14181F;
-  --c-muted: #64748B;
-  --c-primary: #0B2545;      /* filled buttons */
-  --c-accent: #0B2545;       /* active tab, links, focus */
-  --c-approve: #15803D;
+  --c-elevated: #F1F5F9;
+  --c-line: #E2E8F0;         /* dividers and card edges */
+  --c-field: #7A879A;        /* the edge of a field one types into */
+  --c-ink: #0F172A;
+  --c-muted: #475569;
+  --c-primary: #0B2545;      /* filled buttons, the mark */
+  --c-accent: #0369A1;       /* active tab, links */
+  --c-ring: #0369A1;         /* the keyboard focus ring */
+  --c-approve: #166534;
   --c-reject: #B91C1C;
-  --c-qa: #B45309;
-  --c-mark: rgba(11, 37, 69, 0.08);
+  --c-qa: #92400E;
+  --c-mark: rgba(3, 105, 161, 0.08);
   --c-warn-bg: #FBEAEA;
 }
 
@@ -30,18 +35,22 @@
   --c-card: #131C2E;
   --c-elevated: #1A263D;
   --c-line: #233049;
+  --c-field: #5F7090;
   --c-ink: #F1F5F9;
   --c-muted: #94A3B8;
   --c-primary: #2B5A9E;
-  --c-accent: #60A5FA;
+  --c-accent: #38BDF8;
+  --c-ring: #38BDF8;
   --c-approve: #4ADE80;
   --c-reject: #F87171;
   --c-qa: #FBBF24;
-  --c-mark: rgba(96, 165, 250, 0.16);
+  --c-mark: rgba(56, 189, 248, 0.16);
   --c-warn-bg: rgba(248, 113, 113, 0.10);
 }
 
 @theme inline {
+  /* Inter covers Cyrillic and is bundled with the site: no font is fetched
+     from another server. */
   --font-sans: "Inter Variable", "Noto Sans", -apple-system, "Segoe UI", sans-serif;
   --font-serif: Georgia, "Times New Roman", serif;
   --color-page: var(--c-page);
@@ -49,6 +58,8 @@
   --color-card: var(--c-card);
   --color-elevated: var(--c-elevated);
   --color-line: var(--c-line);
+  --color-field: var(--c-field);
+  --color-ring: var(--c-ring);
   --color-ink: var(--c-ink);
   --color-muted: var(--c-muted);
   --color-primary: var(--c-primary);
@@ -64,6 +75,21 @@
 body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  /* One focus ring for everything a keyboard reaches, shown only to the
+     keyboard (:focus-visible). */
+  :focus-visible {
+    outline: 3px solid var(--c-ring);
+    outline-offset: 2px;
+  }
+  /* The skip link's target. */
+  main:focus { outline: none; }
+
+  /* Tailwind leaves buttons with the arrow cursor. */
+  button:not(:disabled), [role="button"], summary, select, label[for] { cursor: pointer; }
+  :disabled { cursor: not-allowed; }
 }
 
 .tabular { font-variant-numeric: tabular-nums; }

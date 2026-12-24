@@ -67,7 +67,7 @@ export function AccountsPage() {
         <div className="bg-card border border-line rounded-card overflow-x-auto">
           <table className="w-full text-[13.5px] border-collapse">
             <thead>
-              <tr className="text-left text-[11.5px] text-muted border-b border-line">
+              <tr className="text-left text-[12.5px] text-muted border-b border-line">
                 <th className="font-medium px-4 py-2.5">Нэвтрэх нэр</th>
                 <th className="font-medium px-4 py-2.5">Нэр</th>
                 <th className="font-medium px-4 py-2.5">Эрх</th>
@@ -109,7 +109,7 @@ export function AccountsPage() {
                                     aria-label={`${a.username} идэвхгүй болгох`}>Идэвхгүй болгох</button>}
                       </span>
                     ) : (
-                      <span className="text-[11.5px] text-muted">
+                      <span className="text-[12.5px] text-muted">
                         {a.username === me?.username ? 'Та' : 'psql-ээр өөрчилнө'}
                       </span>
                     )}
@@ -125,7 +125,7 @@ export function AccountsPage() {
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-[11.5px] text-muted leading-relaxed">
+        <p className="mt-3 text-[12.5px] text-muted leading-relaxed">
           Эрх, нууц үг, хоёр дахь алхам өөрчлөгдсөн эсвэл идэвхгүй болсон бүртгэлийн нэвтрэлт дараагийн хүсэлтээр
           дуусна. Бүх ажилтан нууц үгийн дараа баталгаажуулах аппын кодоор нэвтэрнэ.
           Супер админ бүртгэлийг зөвхөн өгөгдлийн сангаас (psql) үүсгэж, өөрчилнө.

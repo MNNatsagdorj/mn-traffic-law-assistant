@@ -12,7 +12,7 @@ export function AccountMenu({ subtitle }: { subtitle: string }) {
     <>
       <span className="hidden md:flex flex-col items-end leading-tight">
         <span className="text-[13px] font-medium" data-testid="who">{me?.displayName} ({me?.username})</span>
-        <span className="text-[11px] text-muted" data-testid="stage">{subtitle}</span>
+        <span className="text-[12px] text-muted" data-testid="stage">{subtitle}</span>
       </span>
       <button type="button" onClick={() => setChanging(true)} className={button}>Нууц үг</button>
       <ThemeToggle />

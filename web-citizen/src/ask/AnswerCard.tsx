@@ -40,7 +40,7 @@ export function AnswerCard({ answer }: { answer: Answer }) {
           <span className="w-7 h-7 rounded-lg bg-tint text-accent flex items-center justify-center shrink-0">
             <InfoIcon className="w-4 h-4" />
           </span>
-          <div className="min-w-0 space-y-2 text-[13.5px] leading-[1.6]">
+          <div className="min-w-0 space-y-2 text-[16px] leading-[1.6]">
             <p className="font-medium whitespace-pre-line break-words">
               {text(answer.situationSummary) || 'Энэ асуултад хуулийн үндэслэлтэй хариулт олдсонгүй.'}
             </p>
@@ -67,12 +67,12 @@ export function AnswerCard({ answer }: { answer: Answer }) {
   return (
     <Card>
       <div className="p-4 space-y-5">
-        {summary && <p className="text-[14px] leading-[1.65] whitespace-pre-line break-words">{summary}</p>}
+        {summary && <p className="text-[16px] leading-[1.65] whitespace-pre-line break-words">{summary}</p>}
 
         {answer.confidence === 'LOW' && (
           <div className="flex items-start gap-2.5 rounded-xl bg-amber-tint px-3 py-2.5">
             <AlertIcon className="w-4 h-4 text-amber shrink-0 mt-0.5" />
-            <p className="text-[12.5px] leading-[1.55]">
+            <p className="text-[14px] leading-[1.55]">
               Энэ хариултын үндэслэл хангалтгүй байж болзошгүй. Доорх эх заалтыг уншиж, холбогдох байгууллагаас
               лавлана уу.
             </p>
@@ -84,10 +84,10 @@ export function AnswerCard({ answer }: { answer: Answer }) {
             <ol className="space-y-2">
               {steps.map((step, i) => (
                 <li key={i} className="flex items-start gap-2.5">
-                  <span aria-hidden className="tabular w-5 h-5 rounded-md bg-tint text-accent text-[11.5px] font-bold flex items-center justify-center shrink-0 mt-px">
+                  <span aria-hidden className="tabular w-6 h-6 rounded-md bg-tint text-accent text-[13px] font-bold flex items-center justify-center shrink-0 mt-px">
                     {i + 1}
                   </span>
-                  <span className="text-[13.5px] leading-[1.55] whitespace-pre-line break-words min-w-0">{step}</span>
+                  <span className="text-[16px] leading-[1.55] whitespace-pre-line break-words min-w-0">{step}</span>
                 </li>
               ))}
             </ol>
@@ -118,8 +118,8 @@ export function AnswerCard({ answer }: { answer: Answer }) {
           <div className="flex items-start gap-2.5 rounded-xl border border-line bg-surface px-3 py-2.5">
             <InfoIcon className="w-4 h-4 text-accent shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <h3 className="text-[12px] font-semibold text-muted">Хаана хандах вэ</h3>
-              <p className="text-[13px] leading-[1.55] whitespace-pre-line break-words">{escalation}</p>
+              <h3 className="text-[14px] font-semibold text-muted">Хаана хандах вэ</h3>
+              <p className="text-[15px] leading-[1.55] whitespace-pre-line break-words">{escalation}</p>
             </div>
           </div>
         )}
@@ -145,7 +145,7 @@ function Card({ children }: { children: ReactNode }) {
         <span className="w-5 h-5 rounded-md bg-tint text-accent flex items-center justify-center shrink-0">
           <ShieldIcon className="w-3 h-3" />
         </span>
-        <span className="text-[11.5px] font-semibold text-muted">Замын Хууль · Хариулт</span>
+        <span className="text-[13px] font-semibold text-muted">Замын Хууль · Хариулт</span>
       </div>
       {children}
     </article>
@@ -156,8 +156,8 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   return (
     <section className="space-y-2">
       <div>
-        <h3 className="text-[12px] font-semibold tracking-[0.01em] text-muted">{title}</h3>
-        {note && <p className="text-[11.5px] text-muted leading-snug">{note}</p>}
+        <h3 className="text-[14px] font-semibold tracking-[0.01em] text-muted">{title}</h3>
+        {note && <p className="text-[13px] text-muted leading-snug">{note}</p>}
       </div>
       {children}
     </section>
@@ -167,7 +167,7 @@ function Section({ title, note, children }: { title: string; note?: string; chil
 /** The backend's fixed text, under every answer. */
 function Disclaimer({ children }: { children: ReactNode }) {
   return (
-    <p className="px-4 py-3 border-t border-line bg-surface/60 text-[11.5px] leading-[1.55] text-muted" data-testid="disclaimer">
+    <p className="px-4 py-3 border-t border-line bg-surface/60 text-[13px] leading-[1.55] text-muted" data-testid="disclaimer">
       {children}
     </p>
   );
@@ -181,12 +181,12 @@ function OptionRow({ option, deadlines }: { option: Option; deadlines: Deadline[
   const sources = [...new Set((option.citationChunkIds ?? []).map(id => chunkLabel(id, byId)).filter(Boolean))];
   return (
     <li className="rounded-xl border border-line px-3 py-2.5 space-y-1">
-      {text(option.labelMn) && <p className="text-[13.5px] font-semibold leading-snug break-words">{text(option.labelMn)}</p>}
+      {text(option.labelMn) && <p className="text-[16px] font-semibold leading-snug break-words">{text(option.labelMn)}</p>}
       {text(option.descriptionMn) && (
-        <p className="text-[13px] leading-[1.55] whitespace-pre-line break-words">{text(option.descriptionMn)}</p>
+        <p className="text-[15px] leading-[1.55] whitespace-pre-line break-words">{text(option.descriptionMn)}</p>
       )}
       {(cost || deadline || sources.length > 0) && (
-        <dl className="pt-1 space-y-0.5 text-[12px] leading-[1.5] text-muted">
+        <dl className="pt-1 space-y-0.5 text-[14px] leading-[1.5] text-muted">
           {cost && <Fact name="Зардал">{cost}</Fact>}
           {deadline && <Fact name="Хугацаа">{deadlineSpan(deadline)}</Fact>}
           {sources.length > 0 && <Fact name="Үндэслэл">{sources.join('; ')}</Fact>}
@@ -231,13 +231,13 @@ function PenaltyBlock({ penalty }: { penalty: Penalty }) {
         + ' rounded-xl border border-line divide-y sm:divide-y-0 sm:divide-x divide-line overflow-hidden'}>
         {cells.map(cell => (
           <div key={cell.label} className="px-3 py-2.5 min-w-0">
-            <p className="text-[11px] font-medium text-muted">{cell.label}</p>
-            <p className="tabular text-[16px] font-bold tracking-[-0.01em] leading-snug break-words">{cell.value}</p>
-            {cell.sub && <p className="tabular text-[11.5px] text-muted leading-snug">{cell.sub}</p>}
+            <p className="text-[13px] font-medium text-muted">{cell.label}</p>
+            <p className="tabular text-[18px] font-bold tracking-[-0.01em] leading-snug break-words">{cell.value}</p>
+            {cell.sub && <p className="tabular text-[13px] text-muted leading-snug">{cell.sub}</p>}
           </div>
         ))}
       </div>
-      <p className="text-[11.5px] leading-[1.55] text-muted">
+      <p className="text-[13px] leading-[1.55] text-muted">
         {subject && <>Хамаарах этгээд: {subject}. </>}
         {penalty.verified
           ? 'Эрх бүхий албан тушаалтан хянаж баталгаажуулсан заалтад үндэслэв. '
@@ -262,20 +262,20 @@ function DeadlineRow({ deadline }: { deadline: Deadline }) {
     <li className="rounded-xl border border-line px-3 py-2.5 flex items-start gap-2.5" data-testid="deadline">
       <ClockIcon className="w-4 h-4 text-accent shrink-0 mt-0.5" />
       <div className="min-w-0 space-y-1">
-        <p className="text-[13.5px] leading-snug">
+        <p className="text-[16px] leading-snug">
           <span className="text-muted">{deadlineKind(deadline.kind)}: </span>
           <strong className="tabular font-bold">{deadlineSpan(deadline)}</strong>
         </p>
-        <p className="text-[12px] leading-[1.5] text-muted">{dayBasisNote(deadline)}</p>
+        <p className="text-[14px] leading-[1.5] text-muted">{dayBasisNote(deadline)}</p>
         {trigger
-          ? <p className="text-[12.5px] leading-[1.5] break-words"><span className="text-muted">Тоолж эхлэх үе: </span>{trigger}</p>
-          : <p className="text-[12.5px] leading-[1.5] font-medium text-amber">{CONFIRM_START}</p>}
+          ? <p className="text-[14px] leading-[1.5] break-words"><span className="text-muted">Тоолж эхлэх үе: </span>{trigger}</p>
+          : <p className="text-[14px] leading-[1.5] font-medium text-amber">{CONFIRM_START}</p>}
         {consequence && (
-          <p className="text-[12.5px] leading-[1.5] break-words">
+          <p className="text-[14px] leading-[1.5] break-words">
             <span className="text-muted">Хэтрүүлбэл: </span>{consequence}
           </p>
         )}
-        {source && <p className="text-[11.5px] leading-[1.5] text-muted">Үндэслэл: {source}</p>}
+        {source && <p className="text-[13px] leading-[1.5] text-muted">Үндэслэл: {source}</p>}
       </div>
     </li>
   );
@@ -292,33 +292,33 @@ function CitationRow({ citation, label, url }: { citation: Citation; label: stri
   const why = text(citation.whyRelevant);
   return (
     <details className="group" data-testid="citation">
-      <summary className="flex items-center gap-2.5 px-3 py-2.5 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface transition-colors">
+      <summary className="flex items-center gap-2.5 min-h-11 px-3 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface transition-colors">
         <DocIcon className="w-4 h-4 text-accent shrink-0" />
-        <span className="flex-1 min-w-0 text-[13px] font-medium leading-snug break-words">{label}</span>
+        <span className="flex-1 min-w-0 text-[15px] font-medium leading-snug break-words">{label}</span>
         <ChevronIcon className="w-4 h-4 text-muted shrink-0 transition-transform group-open:rotate-180" />
       </summary>
       <div className="px-3 pb-3 pt-0.5 space-y-2">
         {quote && (
           <figure className="space-y-1">
-            <figcaption className="text-[11px] font-medium text-muted">Хуулийн бичвэрээс</figcaption>
-            <blockquote className="border-l-2 border-accent/50 pl-3 text-[13px] leading-[1.6] whitespace-pre-line break-words">
+            <figcaption className="text-[13px] font-medium text-muted">Хуулийн бичвэрээс</figcaption>
+            <blockquote className="border-l-2 border-accent/50 pl-3 text-[15px] leading-[1.6] whitespace-pre-line break-words">
               {quote}
             </blockquote>
           </figure>
         )}
         {why && (
           <div className="space-y-0.5">
-            <p className="text-[11px] font-medium text-muted">Туслахын тайлбар</p>
-            <p className="text-[12.5px] leading-[1.55] whitespace-pre-line break-words">{why}</p>
+            <p className="text-[13px] font-medium text-muted">Туслахын тайлбар</p>
+            <p className="text-[14px] leading-[1.55] whitespace-pre-line break-words">{why}</p>
           </div>
         )}
         {url ? (
           <a href={url} target="_blank" rel="noopener noreferrer"
-             className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent underline underline-offset-2">
+             className="inline-flex items-center gap-1.5 min-h-11 text-[14px] font-medium text-accent underline underline-offset-2">
             Хуулийн бүрэн эхийг legalinfo.mn сайтаас унших
             <ExternalIcon className="w-3.5 h-3.5" />
           </a>
-        ) : (!quote && !why && <p className="text-[12.5px] text-muted">Заалтын бичвэрийг legalinfo.mn сайтаас уншина уу.</p>)}
+        ) : (!quote && !why && <p className="text-[14px] text-muted">Заалтын бичвэрийг legalinfo.mn сайтаас уншина уу.</p>)}
       </div>
     </details>
   );

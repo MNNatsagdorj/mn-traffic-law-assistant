@@ -20,7 +20,7 @@ export function RejectDialog({ onReject, onCancel }: { onReject(reason: string):
         <textarea ref={input} value={reason} onChange={e => setReason(e.target.value)} rows={3} maxLength={1000}
                   aria-label="Татгалзах шалтгаан"
                   onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onReject(reason); } }}
-                  className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-[14px] focus:outline-none focus:border-accent resize-y" />
+                  className="w-full bg-surface border border-field rounded-lg px-3 py-2 text-[14px] resize-y" />
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onCancel}
                   className="h-9 px-3.5 rounded-lg border border-line text-[13px] font-medium hover:bg-elevated">

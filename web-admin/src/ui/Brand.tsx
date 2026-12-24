@@ -10,7 +10,7 @@ export function Brand({ subtitle }: { subtitle: string }) {
       </div>
       <div className="min-w-0">
         <h1 className="text-[15.5px] font-bold tracking-[-0.02em] leading-tight truncate">Замын Хууль</h1>
-        <p className="text-[11px] text-muted truncate leading-tight">{subtitle}</p>
+        <p className="text-[12px] text-muted truncate leading-tight">{subtitle}</p>
       </div>
     </div>
   );

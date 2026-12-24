@@ -7,7 +7,7 @@ import { ThemeToggle } from '../ui/ThemeToggle';
 import { homeOf } from '../lib/roles';
 import { useAuth } from './AuthProvider';
 
-const FIELD = 'w-full h-10 bg-surface border border-line rounded-lg px-3 text-[14px] focus:outline-none focus:border-accent';
+const FIELD = 'w-full h-10 bg-surface border border-field rounded-lg px-3 text-[14px]';
 const SUBMIT = 'h-10 rounded-lg bg-primary text-white text-[14px] font-semibold hover:opacity-90 disabled:opacity-60';
 
 /** "ABCDEFGH..." → "ABCD EFGH ...": easier to type into an app by hand. */
@@ -103,7 +103,7 @@ export function LoginPage() {
             <button type="submit" disabled={busy} className={SUBMIT}>
               {busy ? 'Шалгаж байна…' : 'Үргэлжлүүлэх'}
             </button>
-            <p className="m-0 text-[11.5px] text-muted leading-relaxed">
+            <p className="m-0 text-[12.5px] text-muted leading-relaxed">
               Нууц үгийн дараа баталгаажуулах аппын 6 оронтой код асууна. Зөвхөн дотоод сүлжээнээс. 30 минут
               идэвхгүй байвал автоматаар гарна.
             </p>
@@ -130,7 +130,7 @@ export function LoginPage() {
                     {inFours(step.secret)}
                   </code>
                 </div>
-                <p className="m-0 text-[11.5px] text-muted leading-relaxed">
+                <p className="m-0 text-[12.5px] text-muted leading-relaxed">
                   Энэ түлхүүрийг хэнд ч бүү үзүүл. Утсаа солих эсвэл гээвэл супер админ шинээр тохируулах боломж
                   олгоно.
                 </p>

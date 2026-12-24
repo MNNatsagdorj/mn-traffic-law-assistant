@@ -3,15 +3,18 @@ import type { Kind, Progress } from '../api/client';
 import { stageLabel, useAuth } from '../auth/AuthProvider';
 import { AccountMenu } from '../ui/AccountMenu';
 import { Brand } from '../ui/Brand';
+import { SkipLink, useMain } from '../ui/SkipLink';
 import { useReview } from './ReviewContext';
 
 /** Header, tabs and the type filter around the desk and the history list. */
 export function ReviewLayout() {
   const { me } = useAuth();
   const { kind, setKind } = useReview();
+  const main = useMain();
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-ink font-sans">
+      <SkipLink />
       <header className="bg-card border-b border-line shrink-0">
         <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <Brand subtitle="Хянан баталгаажуулах" />
@@ -24,14 +27,14 @@ export function ReviewLayout() {
           <Tab to="/review" end>Хянах</Tab>
           <Tab to="/review/history">Түүх</Tab>
           <select aria-label="Төрөл" value={kind} onChange={e => setKind(e.target.value as Kind | '')}
-                  className="ml-auto my-1.5 h-8 px-2 rounded-lg border border-line bg-surface text-[13px]">
+                  className="ml-auto my-1.5 h-8 px-2 rounded-lg border border-field bg-surface text-[13px]">
             <option value="">Бүгд</option>
             <option value="deadline">Хугацаа</option>
             <option value="penalty">Торгууль</option>
           </select>
         </nav>
       </header>
-      <main className="flex-1 flex flex-col min-h-0">
+      <main id="main" ref={main} tabIndex={-1} className="flex-1 flex flex-col min-h-0">
         <Outlet />
       </main>
     </div>
@@ -58,7 +61,7 @@ function Counts() {
   const waiting = legal ? sum(p => p.readyForOfficial) : sum(p => p.needsQa);
   return (
     <span data-testid="counts"
-          className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface border border-line text-[11px] font-medium text-muted tabular">
+          className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface border border-line text-[12px] font-medium text-muted tabular">
       <span className="w-1.5 h-1.5 rounded-full bg-qa" aria-hidden />
       Хүлээгдэж буй {waiting}
       <span aria-hidden>·</span>

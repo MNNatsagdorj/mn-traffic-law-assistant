@@ -27,7 +27,7 @@ export function HelpPage() {
   return (
     <section className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
       <div className="max-w-[660px] mx-auto space-y-4 pb-6">
-        <h2 className="text-[20px] font-bold tracking-[-0.02em]">Тусламж</h2>
+        <h2 className="text-[22px] font-bold tracking-[-0.02em]">Тусламж</h2>
 
         <Block title="Яаралтай тусламж" note="Хүн гэмтсэн, аюултай нөхцөл үүссэн бол эхлээд утсаар мэдэгдээрэй.">
           <ul className="grid grid-cols-3 gap-2">
@@ -36,8 +36,8 @@ export function HelpPage() {
                 <a href={`tel:${line.number}`}
                    className="flex flex-col items-center gap-1 rounded-xl border border-line bg-surface px-2 py-3 hover:border-accent/50 transition-colors">
                   <PhoneIcon className="w-4 h-4 text-danger" />
-                  <span className="tabular text-[19px] font-bold leading-none">{line.number}</span>
-                  <span className="text-[11.5px] text-muted text-center leading-tight">{line.name}</span>
+                  <span className="tabular text-[21px] font-bold leading-none">{line.number}</span>
+                  <span className="text-[13px] text-muted text-center leading-tight">{line.name}</span>
                 </a>
               </li>
             ))}
@@ -45,7 +45,7 @@ export function HelpPage() {
         </Block>
 
         <Block title="Энэ үйлчилгээний тухай">
-          <ul className="space-y-1.5 text-[13px] leading-[1.6] list-disc pl-4 marker:text-muted">
+          <ul className="space-y-1.5 text-[15px] leading-[1.6] list-disc pl-4 marker:text-muted">
             <li>
               Замын хөдөлгөөний хууль тогтоомжийн бичвэрээс хайж, холбогдох заалтыг эх сурвалжтай нь тайлбарладаг
               мэдээллийн туслах.
@@ -72,29 +72,29 @@ export function HelpPage() {
                   <div className="min-w-0">
                     {law.url ? (
                       <a href={law.url} target="_blank" rel="noopener noreferrer"
-                         className="inline-flex items-start gap-1.5 text-[13px] font-medium leading-snug hover:text-accent transition-colors">
+                         className="inline-flex items-start gap-1.5 py-1 text-[15px] font-medium leading-snug hover:text-accent transition-colors">
                         <span className="break-words">{law.title}</span>
                         <ExternalIcon className="w-3.5 h-3.5 text-muted shrink-0 mt-0.5" />
                       </a>
-                    ) : <span className="text-[13px] font-medium leading-snug break-words">{law.title}</span>}
+                    ) : <span className="text-[15px] font-medium leading-snug break-words">{law.title}</span>}
                   </div>
-                  {law.day && <span className="tabular text-[11.5px] text-muted shrink-0">{law.day}</span>}
+                  {law.day && <span className="tabular text-[13px] text-muted shrink-0">{law.day}</span>}
                 </li>
               ))}
             </ul>
           ) : failed ? (
             <div className="flex items-center justify-between gap-3">
-              <p role="alert" className="text-[13px] text-muted">Жагсаалтыг уншиж чадсангүй.</p>
+              <p role="alert" className="text-[15px] text-muted">Жагсаалтыг уншиж чадсангүй.</p>
               <button type="button" onClick={ensure}
-                      className="h-8 px-3 rounded-lg border border-line bg-surface text-[12.5px] font-medium hover:border-accent/50 transition-colors shrink-0">
+                      className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors shrink-0">
                 Дахин оролдох
               </button>
             </div>
-          ) : <p className="text-[13px] text-muted">Уншиж байна…</p>}
+          ) : <p className="text-[15px] text-muted">Уншиж байна…</p>}
         </Block>
 
         <Block title="Таны асуултын тухай">
-          <ul className="space-y-1.5 text-[13px] leading-[1.6] list-disc pl-4 marker:text-muted">
+          <ul className="space-y-1.5 text-[15px] leading-[1.6] list-disc pl-4 marker:text-muted">
             <li>Нэвтрэх шаардлагагүй. Нэр, регистрийн дугаар, улсын дугаараа бичих хэрэггүй.</li>
             <li>
               Асуулт, хариултыг үйлчилгээний чанарыг шалгах зорилгоор шифрлэн хадгалж, нэг жилийн дараа устгана.
@@ -116,8 +116,8 @@ function Block({ title, note, children }: { title: string; note?: string; childr
   return (
     <section className="bg-card border border-line rounded-card p-4 space-y-3">
       <div>
-        <h3 className="text-[14px] font-semibold">{title}</h3>
-        {note && <p className="text-[12px] text-muted leading-snug">{note}</p>}
+        <h3 className="text-[16px] font-semibold">{title}</h3>
+        {note && <p className="text-[14px] text-muted leading-snug">{note}</p>}
       </div>
       {children}
     </section>

@@ -21,7 +21,8 @@ export function TurnView({ turn }: { turn: Turn }) {
   // A new question starts at the top of the view; the answer then grows
   // under it without the page jumping to its end.
   useEffect(() => {
-    top.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    top.current?.scrollIntoView?.({ block: 'start', behavior: still ? 'auto' : 'smooth' });
   }, []);
 
   const heard = turn.status === 'pending' ? 'Хариулт бэлтгэж байна.'
@@ -32,7 +33,7 @@ export function TurnView({ turn }: { turn: Turn }) {
   return (
     <div ref={top} className="space-y-3 msg-enter scroll-mt-2" data-testid="turn">
       <div className="flex justify-end">
-        <p className="max-w-[85%] bg-primary text-white text-[13.5px] leading-[1.5] px-4 py-2.5 rounded-2xl rounded-br-md whitespace-pre-wrap break-words">
+        <p className="max-w-[85%] bg-primary text-white text-[16px] leading-[1.5] px-4 py-2.5 rounded-2xl rounded-br-md whitespace-pre-wrap break-words">
           {turn.question}
         </p>
       </div>
@@ -48,13 +49,13 @@ export function TurnView({ turn }: { turn: Turn }) {
             <AlertIcon className="w-4 h-4" />
           </span>
           <div className="min-w-0 space-y-2.5">
-            <p role="alert" className="text-[13.5px] leading-[1.55]">{turn.error.message}</p>
+            <p role="alert" className="text-[16px] leading-[1.55]">{turn.error.message}</p>
             {turn.error.kind !== 'rejected' && (
               <button
                 type="button"
                 onClick={() => retry(turn.id)}
                 disabled={busy}
-                className="h-8 px-3 rounded-lg border border-line bg-surface text-[12.5px] font-medium hover:border-accent/50 transition-colors disabled:opacity-50"
+                className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors disabled:opacity-50"
               >
                 Дахин оролдох
               </button>
@@ -64,12 +65,12 @@ export function TurnView({ turn }: { turn: Turn }) {
       )}
       {turn.status === 'stopped' && (
         <div className="bg-card border border-line rounded-card px-4 py-3 flex items-center justify-between gap-3">
-          <p className="text-[13px] text-muted">Хариулт хүлээхийг зогсоолоо.</p>
+          <p className="text-[15px] text-muted">Хариулт хүлээхийг зогсоолоо.</p>
           <button
             type="button"
             onClick={() => retry(turn.id)}
             disabled={busy}
-            className="h-8 px-3 rounded-lg border border-line bg-surface text-[12.5px] font-medium hover:border-accent/50 transition-colors disabled:opacity-50 shrink-0"
+            className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors disabled:opacity-50 shrink-0"
           >
             Дахин асуух
           </button>
@@ -93,13 +94,13 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
           <span className="w-5 h-5 rounded-md bg-tint text-accent flex items-center justify-center shrink-0">
             <ShieldIcon className="w-3 h-3" />
           </span>
-          <span className="text-[11.5px] font-semibold text-muted">Замын Хууль · Хариулт бэлтгэж байна</span>
+          <span className="text-[13px] font-semibold text-muted">Замын Хууль · Хариулт бэлтгэж байна</span>
         </div>
         <ol className="space-y-1.5">
           {steps.map((step, i) => {
             const current = i === steps.length - 1;
             return (
-              <li key={i} className={'flex items-center gap-2 text-[13px] ' + (current ? 'text-ink' : 'text-muted')}>
+              <li key={i} className={'flex items-center gap-2 text-[15px] ' + (current ? 'text-ink' : 'text-muted')}>
                 {current
                   ? <SpinnerIcon className="w-3.5 h-3.5 text-accent shrink-0" />
                   : <CheckIcon className="w-3.5 h-3.5 text-success shrink-0" />}
@@ -109,19 +110,19 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
           })}
         </ol>
         {seconds >= 20 && (
-          <p className="text-[12px] text-muted leading-[1.5]">
+          <p className="text-[14px] text-muted leading-[1.5]">
             Хариултыг хуулийн заалттай тулган шалгадаг тул хэдэн минут болж магадгүй.
           </p>
         )}
       </div>
-      <div className="px-4 py-2 border-t border-line bg-surface/60 flex items-center justify-between gap-3">
-        <span className="tabular text-[11.5px] text-muted" aria-hidden>
+      <div className="px-4 py-1 border-t border-line bg-surface/60 flex items-center justify-between gap-3">
+        <span className="tabular text-[13px] text-muted" aria-hidden>
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </span>
         <button
           type="button"
           onClick={onStop}
-          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[12px] font-medium text-muted hover:text-ink transition-colors"
+          className="inline-flex items-center gap-1.5 h-11 px-3 -mr-3 rounded-lg text-[14px] font-medium text-muted hover:text-ink transition-colors"
         >
           <StopIcon className="w-3.5 h-3.5" />
           Зогсоох
