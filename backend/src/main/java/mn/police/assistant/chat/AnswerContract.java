@@ -20,33 +20,39 @@ import java.util.List;
  * at all — and stays inside what the corpus can support.
  *
  * <p>The model writes this JSON, but it is not trusted to: {@code penalty} and
- * {@code deadlines} are replaced by the objects the tools actually returned
- * during the request, and an answer whose numbers or citations do not trace
- * to a tool result is refused (see {@link AnswerValidator}). A citation's law
- * and article are read from its chunk id, and its quote is the opening of the
- * cited text. {@code disclaimer} is overwritten with the configured text.
- * The model is not shown the fields the service fills in (the disclaimer, a
- * citation's law, article and quote: ChatService.modelFormat).
+ * {@code deadlines} are chosen by the service from what the tools actually
+ * returned during the request, and an answer whose figures or citations do
+ * not trace to a tool result is refused (see {@link AnswerValidator}). A
+ * citation's law and article are read from its chunk id, and its quote is the
+ * opening of the cited text, or of the part the model named in it when that
+ * part is in the text. {@code disclaimer} is overwritten with the configured
+ * text. The model is not shown the fields the service fills in (the
+ * disclaimer, the penalty, the deadlines, a citation's law, article and
+ * quote: ChatService.modelFormat).
  */
 public record AnswerContract(
 
-        // One or two sentences in Mongolian restating what happened, so the
-        // person can tell immediately whether they were understood.
+        // One or two sentences in Mongolian. For something that happened, a
+        // restatement, so the person can tell immediately whether they were
+        // understood. For a question of fact ("what may a B licence drive?"),
+        // the answer itself, from the provision cited.
         String situationSummary,
 
-        // Do-this-now steps. Safety and time-critical actions only.
+        // Do-this-now steps. Safety and time-critical actions only. Empty
+        // for a question of fact.
         List<String> immediateSteps,
 
         // Available courses of action. Never ranked, never recommended.
+        // Empty for a question of fact.
         List<Option> options,
 
-        // Only from calculatePenalty. Null when not applicable. Rendered
-        // under «Тооцоолсон хэмжээ».
+        // Only from calculatePenalty, for a provision the answer cites. Null
+        // when not applicable. Rendered under «Тооцоолсон хэмжээ».
         PenaltyRange penalty,
 
         // Clocks already running. Surfaced even when unasked: someone who asks
         // only about the fine still needs to know the appeal window. Only
-        // from getDeadlines.
+        // from getDeadlines: those the options link, and each call's shortest.
         List<Deadline> deadlines,
 
         List<Citation> citations,
@@ -75,13 +81,31 @@ public record AnswerContract(
                 penalty, deadlines, c, confidence, escalation, disclaimer);
     }
 
+    public AnswerContract withOptions(List<Option> o) {
+        return new AnswerContract(situationSummary, immediateSteps, o,
+                penalty, deadlines, citations, confidence, escalation, disclaimer);
+    }
+
     public record Option(String labelMn,
                          String descriptionMn,
                          // Time and money cost. Not "this is your best option".
                          String costMn,
                          // id of a Deadline returned by getDeadlines, or null.
                          Long deadlineId,
-                         List<String> citationChunkIds) {}
+                         List<String> citationChunkIds) {
+
+        /**
+         * The model wrote 0 (or another number below 1) where it meant no
+         * deadline, while the schema it was shown allowed only an integer.
+         * No deadline has such an id (they count from 1), so that is read as
+         * null: a link to no deadline, not one to an unknown one.
+         */
+        public Option withNoDeadlineAsNull() {
+            return deadlineId != null && deadlineId < 1
+                    ? new Option(labelMn, descriptionMn, costMn, null, citationChunkIds)
+                    : this;
+        }
+    }
 
     public record Deadline(Long id,
                            String kind,
@@ -100,6 +124,11 @@ public record AnswerContract(
                            String chunkId) {}
 
     public record Citation(String chunkId, String lawId, String article,
+                           // The part of the article meant ("5"), when the
+                           // model named one that opens a line of the text
+                           // the tool returned; else null. A chunk of a long
+                           // article holds several parts.
+                           String part,
                            String quote, String whyRelevant) {}
 
     /**

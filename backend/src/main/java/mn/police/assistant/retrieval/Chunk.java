@@ -1,5 +1,10 @@
 package mn.police.assistant.retrieval;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
  * One part of an article, as retrieval returns it. The components are read by
  * name from the columns {@link ChunkRepository} selects (chunk_id is chunkId,
@@ -22,6 +27,64 @@ public record Chunk(String chunkId, String lawId, String article, String part,
      * resolution with no зүйл at all — its clauses are cited by number.
      */
     public String citation() {
+        return citation(part);
+    }
+
+    private static final String NUM = "[0-9]+[⁰¹²³⁴⁵⁶⁷⁸⁹]*";
+
+    /** A part or an item as stored: "5", "12¹", "5.4". */
+    private static final Pattern NUMBERED = Pattern.compile(NUM + "(?:\\." + NUM + ")*");
+
+    /**
+     * A part or an item as printed at the start of its line: "5.Жолооч:",
+     * "12¹.Ажлын", "5.4.Монгол Улсад". The dot after the number ends it.
+     */
+    private static final Pattern NUMBERED_LINE =
+            Pattern.compile("(?m)^(" + NUM + "(?:\\." + NUM + ")*)\\.(?![0-9⁰¹²³⁴⁵⁶⁷⁸⁹])");
+
+    /** The parts and items printed in a text, in order: "1", "2", "3", "3.1", … */
+    public static List<String> numbersIn(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null) return out;
+        Matcher m = NUMBERED_LINE.matcher(text);
+        while (m.find()) out.add(m.group(1));
+        return out;
+    }
+
+    /**
+     * The citation of what was shown from this chunk. A sub-chunk of a long
+     * article holds several parts (14.7:p1 holds parts 1 to 6; 13.10:p5.4
+     * holds items 5.4 to 5.6 and part 6) and is cited from its first number
+     * to the last one shown: "14.7 дугаар зүйлийн 1–6 дахь хэсэг". Cited by
+     * its first alone, it told a model that an offence of part 6 was part 1,
+     * and the model asked calculatePenalty for part 1's fine.
+     */
+    public String citationOf(String shown) {
+        if (part == null || !NUMBERED.matcher(part).matches()) return citation();
+        List<String> numbers = numbersIn(shown);
+        String last = numbers.isEmpty() ? part : numbers.get(numbers.size() - 1);
+        return citation(compare(last, part) > 0 ? part + "–" + last : part);
+    }
+
+    /** Order of two numbers as printed: 5.4 < 6, 12 < 12¹ < 13, 5 < 5.1. */
+    static int compare(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < Math.min(x.length, y.length); i++) {
+            int c = Integer.compare(leading(x[i]), leading(y[i]));
+            if (c == 0) c = Integer.compare(x[i].length(), y[i].length());   // 12 → 12¹
+            if (c != 0) return c;
+        }
+        return Integer.compare(x.length, y.length);
+    }
+
+    /** "12¹" → 12. */
+    private static int leading(String n) {
+        int i = 0;
+        while (i < n.length() && n.charAt(i) >= '0' && n.charAt(i) <= '9') i++;
+        return i == 0 ? -1 : Integer.parseInt(n.substring(0, i));
+    }
+
+    private String citation(String parts) {
         String base;
         int z = headingPath == null ? -1 : headingPath.indexOf(" зүйл");
         if (z > 0) {
@@ -31,9 +94,9 @@ public record Chunk(String chunkId, String lawId, String article, String part,
         } else {
             base = article + " дугаар зүйл";
         }
-        if (part == null || part.isBlank() || part.equals(article)) {
+        if (parts == null || parts.isBlank() || parts.equals(article)) {
             return base;
         }
-        return z > 0 ? base + "ийн " + part + " дахь хэсэг" : base;
+        return z > 0 ? base + "ийн " + parts + " дахь хэсэг" : base;
     }
 }

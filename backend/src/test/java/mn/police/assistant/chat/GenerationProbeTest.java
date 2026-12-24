@@ -96,7 +96,6 @@ class GenerationProbeTest {
                         java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()))
                 .build();
         String system = ChatService.systemPrompt(false, true);
-        String format = ChatService.modelFormat(new BeanOutputConverter<>(AnswerContract.class));
         String only = System.getenv("IT_PROBE_ONLY");
 
         List<String> report = new ArrayList<>();
@@ -109,7 +108,7 @@ class GenerationProbeTest {
 
             ArrayNode msgs = M.createArrayNode();
             msgs.addObject().put("role", "system").put("content", system);
-            msgs.addObject().put("role", "user").put("content", p.q() + "\n\n" + format);
+            msgs.addObject().put("role", "user").put("content", p.q());
             addCall(msgs, "c1", "searchLaw", Map.of("query", p.q()), M.writeValueAsString(hits));
 
             ObjectNode calls = msgs.addObject().put("role", "assistant");
@@ -118,7 +117,7 @@ class GenerationProbeTest {
             List<ObjectNode> results = new ArrayList<>();
             if (p.penaltyPart() != null) {
                 PenaltyRange pr = law.calculatePenalty("zorchil", "14.7", "individual", p.penaltyPart(), null);
-                ledger.penalty(pr, 1000);
+                ledger.penalty("zorchil", "14.7", p.penaltyPart(), pr, 1000);
                 tc.add(call("c2", "calculatePenalty", Map.of("law", "zorchil", "article", "14.7",
                         "subject", "individual", "part", p.penaltyPart())));
                 results.add(toolMsg("c2", M.writeValueAsString(pr)));

@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
+import { refusal } from '../admin/QuestionsPage';
 import { CODE, fakeServer, QUESTIONS_TEXT } from './fakeServer';
 
 const SUPERADMIN = { username: 'boldoo', displayName: 'Болдбаатар', role: 'superadmin', password: 'pw' };
@@ -186,6 +187,27 @@ describe('the question log', () => {
     await user.click(screen.getByRole('link', { name: 'Үзсэн тэмдэглэл' }));
     expect(await screen.findByText('шалгах — 12-р сарын гомдол')).toBeInTheDocument();
     expect(screen.getByText('#12')).toBeInTheDocument();
+  });
+
+  it('says which check a refused answer failed', async () => {
+    const user = userEvent.setup();
+    open('/admin/questions');
+    await signIn(user, 'boldoo');
+    const refused = (await screen.findByRole('button', { name: 'Асуулт 11 үзэх' })).closest('tr')!;
+    const reason = within(refused).getByTestId('refusal');
+    expect(reason).toHaveTextContent('Хайлтад гараагүй заалтыг иш татсан');
+    expect(reason).toHaveTextContent('zorchil:14.8');
+    expect(reason.firstElementChild).toHaveAttribute('title', 'citation to a chunk no tool returned: zorchil:14.8');
+    const served = screen.getByRole('button', { name: 'Асуулт 12 үзэх' }).closest('tr')!;
+    expect(within(served).getByTestId('refusal')).toHaveTextContent('—');
+  });
+
+  it('labels every reason the validator gives, and shows an unknown one as it is', () => {
+    expect(refusal('answer cut at the token limit')).toEqual({ label: 'Хариулт хэт урт болж тасарсан', detail: null });
+    expect(refusal('figure in text not returned by calculatePenalty: 50 000 төгрөг'))
+      .toEqual({ label: 'Торгуулийн хэрэгслээс ирээгүй дүн бичсэн', detail: '50 000 төгрөг' });
+    expect(refusal('not Mongolian: Russian words').label).toBe('Монгол бус хэл холилдсон');
+    expect(refusal('something new')).toEqual({ label: 'something new', detail: null });
   });
 
   it('filters to answers that were not grounded', async () => {

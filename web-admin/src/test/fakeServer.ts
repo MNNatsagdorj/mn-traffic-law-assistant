@@ -271,6 +271,7 @@ function adminData() {
     id, askedAt: '2026-12-22T07:00:00.000+00:00', model: 'Qwen3-4B', grounded, refused: !grounded,
     confidence: grounded ? 'MEDIUM' : 'INSUFFICIENT', latencyMs: 8400, retrievedIds: ['zorchil:14.7'],
     citedIds: grounded ? ['zorchil:14.7'] : [], feedback: null, keyId: 'k1', reads: 0,
+    refusalReason: grounded ? null : 'citation to a chunk no tool returned: zorchil:14.8',
   });
   return {
     accounts: [

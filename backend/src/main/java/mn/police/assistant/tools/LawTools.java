@@ -2,6 +2,7 @@ package mn.police.assistant.tools;
 
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
 import mn.police.assistant.chat.ToolLedger;
+import mn.police.assistant.retrieval.Chunk;
 import mn.police.assistant.retrieval.HybridRetriever;
 import mn.police.assistant.tools.PenaltyRepository.Row;
 import org.springframework.ai.chat.model.ToolContext;
@@ -12,7 +13,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -138,8 +141,7 @@ public class LawTools {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.SEARCH);
         List<SearchHit> hits = retriever.search(query, laws, searchHits).stream()
-                .map(c -> new SearchHit(c.chunkId(), c.lawId(), c.article(),
-                        c.citation(), cut(c.text(), hitChars), c.lastAmendedYear()))
+                .map(c -> hit(c, cut(c.text(), hitChars)))
                 .toList();
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
@@ -157,13 +159,21 @@ public class LawTools {
             ToolContext toolContext) {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.ARTICLE);
-        List<SearchHit> hits = withinBudget(retriever.getArticle(law, article).stream()
-                .map(c -> new SearchHit(c.chunkId(), c.lawId(), c.article(),
-                        c.citation(), c.text(), c.lastAmendedYear()))
-                .toList(), articleChars);
+        Map<String, Chunk> chunks = new LinkedHashMap<>();
+        retriever.getArticle(law, article).forEach(c -> chunks.put(c.chunkId(), c));
+        // Cited again after the budget: a cut chunk is cited by the parts left in it.
+        List<SearchHit> hits = withinBudget(chunks.values().stream().map(c -> hit(c, c.text())).toList(),
+                articleChars).stream()
+                .map(h -> hit(chunks.get(h.chunkId()), h.text()))
+                .toList();
         // What the model was shown, so a quote is checked against that.
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
+    }
+
+    /** A chunk as the model is shown it: {@code shown} of its text, cited by the parts in that. */
+    private static SearchHit hit(Chunk c, String shown) {
+        return new SearchHit(c.chunkId(), c.lawId(), c.article(), c.citationOf(shown), shown, c.lastAmendedYear());
     }
 
     /** A chunk shorter than this is not worth starting once the budget is nearly spent. */
@@ -229,8 +239,11 @@ public class LawTools {
             @ToolParam(description = "Article number") String article,
             @ToolParam(description = "'individual' or 'legal_entity'") String subject,
             @ToolParam(required = false, description =
-                    "Part (хэсэг) number within the article, e.g. '5'. Give it "
-                    + "whenever the search hit shows one: without it the range "
+                    "Part (хэсэг) number within the article, e.g. '5': the number "
+                    + "that opens the offence's line in the hit's text ('5.Жолооч:' "
+                    + "is part 5). A hit's citation may name several parts "
+                    + "('1–6 дахь хэсэг'): pick the one that describes the offence. "
+                    + "Give it whenever the text shows one: without it the range "
                     + "spans every offence in the article. Items of a part "
                     + "(5.1, 5.2, 5.3) are included when you give the part.")
             String part,
@@ -261,7 +274,7 @@ public class LawTools {
             served = "unknown";
         }
         PenaltyRange result = rows.isEmpty() ? null : aggregate(rows, mntPerUnit, served);
-        ledger.penalty(result, mntPerUnit);
+        ledger.penalty(law, art, p, result, mntPerUnit);
         return result;
     }
 
@@ -299,7 +312,7 @@ public class LawTools {
      * and its items. The model also writes "14.7.5" or "5 дахь хэсэг"; both
      * reduce to "5". Anything else becomes "" and matches nothing.
      */
-    static String normalizePart(String article, String part) {
+    public static String normalizePart(String article, String part) {
         if (part == null || part.isBlank()) return null;
         String p = HybridRetriever.normalizeArticle(part.strip());
         if (article != null && p.startsWith(article + ".")) {

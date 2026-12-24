@@ -108,7 +108,19 @@ def restore(cur, table, row_id, saved, cols):
 # The owner, not the backend's traffic_app (007_app_role.sql): a load deletes
 # and re-inserts rows, which that role cannot, and only a login that can is
 # recorded in review_event as the loader.
-DSN = os.getenv("PG_DSN", "postgresql://traffic:traffic@localhost:5432/traffic")
+def dsn():
+    """PG_DSN, else the owner on this host with DB_PASSWORD. No default
+    password: the database is created with DB_PASSWORD (docker-compose.yml)."""
+    if os.getenv("PG_DSN"):
+        return os.environ["PG_DSN"]
+    if not os.getenv("DB_PASSWORD"):
+        sys.exit("Set PG_DSN, or DB_PASSWORD for the owner on this host "
+                 "(postgresql://traffic:...@localhost:5432/traffic).")
+    from urllib.parse import quote
+    return ("postgresql://traffic:%s@localhost:5432/traffic"
+            % quote(os.environ["DB_PASSWORD"], safe=""))
+
+
 TEI = os.getenv("EMBEDDING_BASE_URL", "http://localhost:8081")
 DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
 
@@ -147,7 +159,7 @@ def main():
     vectors = [None] * len(rows)
     todo = [] if args.skip_embed else list(range(len(rows)))
     if args.embed_missing or args.embed_changed:
-        with psycopg.connect(DSN) as conn:
+        with psycopg.connect(dsn()) as conn:
             have = {cid: (hp or "", txt) for (cid, hp, txt) in conn.execute(
                 "SELECT chunk_id, heading_path, text FROM chunk WHERE embedding IS NOT NULL")}
         if args.embed_changed:
@@ -170,7 +182,7 @@ def main():
         for i, v in zip(todo, vecs):
             vectors[i] = v
 
-    with psycopg.connect(DSN) as conn, conn.cursor() as cur:
+    with psycopg.connect(dsn()) as conn, conn.cursor() as cur:
         require_migration_004(cur)
         # The whole load is one transaction. With 006_review_history.sql the
         # review_event trigger reads this and records deleted and carried-over

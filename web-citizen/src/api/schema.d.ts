@@ -488,6 +488,7 @@ export interface components {
             article: string | null;
             chunkId: string | null;
             lawId: string | null;
+            part: string | null;
             quote: string | null;
             whyRelevant: string | null;
         };
@@ -650,6 +651,7 @@ export interface components {
             model: string | null;
             /** Format: int64 */
             reads: number;
+            refusalReason: string | null;
             refused: boolean;
             retrievedIds: string[] | null;
         };

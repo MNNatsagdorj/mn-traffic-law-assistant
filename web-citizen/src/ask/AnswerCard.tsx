@@ -98,7 +98,7 @@ export function AnswerCard({ answer }: { answer: Answer }) {
           <Section title="Боломжит сонголтууд" note="Дараалал нь зөвлөмж биш. Аль нь тохирохыг та өөрөө шийднэ.">
             <ul className="space-y-2">
               {options.map((option, i) => (
-                <OptionRow key={i} option={option} deadlines={deadlines} />
+                <OptionRow key={i} option={option} deadlines={deadlines} citations={citations} />
               ))}
             </ul>
           </Section>
@@ -174,11 +174,11 @@ function Disclaimer({ children }: { children: ReactNode }) {
 }
 
 /** One way to go on. Options are alternatives: nothing here marks one as the better. */
-function OptionRow({ option, deadlines }: { option: Option; deadlines: Deadline[] }) {
+function OptionRow({ option, deadlines, citations }: { option: Option; deadlines: Deadline[]; citations: Citation[] }) {
   const { byId } = useLaws();
   const deadline = option.deadlineId == null ? undefined : deadlines.find(d => d.id === option.deadlineId);
   const cost = text(option.costMn);
-  const sources = [...new Set((option.citationChunkIds ?? []).map(id => chunkLabel(id, byId)).filter(Boolean))];
+  const sources = [...new Set((option.citationChunkIds ?? []).map(id => chunkLabel(id, byId, citations)).filter(Boolean))];
   return (
     <li className="rounded-xl border border-line px-3 py-2.5 space-y-1">
       {text(option.labelMn) && <p className="text-[16px] font-semibold leading-snug break-words">{text(option.labelMn)}</p>}

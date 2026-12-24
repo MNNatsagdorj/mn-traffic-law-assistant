@@ -1,0 +1,25 @@
+# Profile "ollama": the cpu profile's model, Qwen3-4B at 4 bits, on Ollama for
+# Windows, which puts as much of it as fits on the PC's NVIDIA card and the
+# rest on the CPU (README, "A model on a small graphics card"). Docker on this
+# kind of PC cannot reach the card, so Ollama runs on Windows itself, on
+# 127.0.0.1 only. Always with cpu, after it:
+#   SPRING_PROFILES_ACTIVE=local,cpu,ollama java -jar backend/target/traffic-assistant-0.1.0.jar
+# The model is ollama/Modelfile, built once with
+#   ollama create traffic-qwen3-4b -f ollama/Modelfile
+#
+# Ollama's template does not act on Qwen3's /no_think, so the model would
+# think first (900 characters before a tool call, measured): reasoning_effort
+# "none" is what turns thinking off there.
+#
+# max-tokens: the cpu profile's 1024 take some 80 seconds here (about 13
+# tokens a second, measured). An answer cut at the limit is refused whole, so
+# the card gets half as much again, some 40 seconds more, as a margin.
+spring:
+  ai:
+    openai:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: traffic-qwen3-4b
+          reasoning-effort: none
+          max-tokens: 1536

@@ -4,11 +4,14 @@ import mn.police.assistant.chat.AnswerContract.Citation;
 import mn.police.assistant.chat.AnswerContract.Deadline;
 import mn.police.assistant.chat.AnswerContract.Option;
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
+import mn.police.assistant.tools.LawTools;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,10 +27,8 @@ import java.util.stream.Stream;
  *
  * <ul>
  *   <li>Every cited chunk, and every chunk an option cites, was returned by a
- *       tool in this request.</li>
- *   <li>The penalty block equals a calculatePenalty result and is replaced by
- *       it; the deadline entries equal getDeadlines results and are replaced
- *       by them.</li>
+ *       tool in this request, and a deadline an option links was returned by
+ *       getDeadlines.</li>
  *   <li>A money or duration figure in the prose fields (summary, steps,
  *       option text and cost, escalation, a citation's "why relevant") is one
  *       a tool returned, whether it is written in digits ("400 нэгж") or in
@@ -51,8 +52,16 @@ import java.util.stream.Stream;
  *       the tool returned for that chunk; otherwise it is the opening of that
  *       text ({@link #opening}). A paraphrase in quotation marks would be
  *       read as the wording of the law. The model is no longer asked for a
- *       quote at all (ChatService.modelFormat), so the opening is the rule.</li>
+ *       quote at all (ChatService.modelFormat), so the opening is the rule:
+ *       of the part the model named, when the text has that part.</li>
+ *   <li>Its "why relevant" is dropped when it is the provision copied out,
+ *       and cut when it is long ({@link #relevance}).</li>
  * </ul>
+ *
+ * <p>The penalty and the deadlines are not the model's at all: they are
+ * chosen from what calculatePenalty and getDeadlines returned
+ * ({@link #penaltyFor}, {@link #deadlinesFor}), and whatever the model wrote
+ * there is ignored. The prose checks run on the answer as it will be served.
  */
 public final class AnswerValidator {
 
@@ -91,7 +100,9 @@ public final class AnswerValidator {
             }
             citations.add(asRecorded(c, ledger));
         }
-        for (Option o : nullSafe(a.options())) {
+        List<Option> options = new ArrayList<>();
+        for (Option given : nullSafe(a.options())) {
+            Option o = given.withNoDeadlineAsNull();
             for (String id : o.citationChunkIds()) {
                 if (!seen.contains(id)) {
                     return Result.fail("option cites a chunk no tool returned: " + id);
@@ -100,49 +111,122 @@ public final class AnswerValidator {
             if (o.deadlineId() != null && !ledger.knowsDeadline(o.deadlineId())) {
                 return Result.fail("option links an unknown deadline: " + o.deadlineId());
             }
+            options.add(o);
         }
 
-        PenaltyRange penalty = null;
-        if (a.penalty() != null) {
-            penalty = ledger.matchPenalty(a.penalty()).orElse(null);
-            if (penalty == null) return Result.fail("penalty not returned by calculatePenalty");
-        }
+        AnswerContract served = a.withSanctions(penaltyFor(citations, ledger), deadlinesFor(options, ledger))
+                .withCitations(List.copyOf(citations))
+                .withOptions(a.options() == null ? null : List.copyOf(options));
 
-        List<Deadline> deadlines = new ArrayList<>();
-        for (Deadline d : nullSafe(a.deadlines())) {
-            Deadline recorded = ledger.matchDeadline(d).orElse(null);
-            if (recorded == null) {
-                return Result.fail("deadline not returned by getDeadlines: "
-                        + d.value() + " " + d.unit());
-            }
-            if (!deadlines.contains(recorded)) deadlines.add(recorded);
-        }
-
-        String prose = proseFigures(a, ledger);
+        String prose = proseFigures(served, ledger);
         if (prose != null) return Result.fail(prose);
-        for (String text : proseFields(a)) {
+        for (String text : proseFields(served)) {
             String drift = ScriptGuard.problem(text);
             if (drift != null) return Result.fail("not Mongolian: " + drift);
         }
-
-        return new Result(a.withSanctions(penalty, List.copyOf(deadlines))
-                .withCitations(List.copyOf(citations)), null);
+        return new Result(served, null);
     }
 
     /**
-     * The citation with its law and article taken from the chunk id, and as
-     * its quote the model's only when it is the returned text verbatim, else
-     * the opening of that text.
+     * The calculatePenalty result the answer shows: of those for a provision
+     * it cites (same law and article), the one asked for last; null when
+     * there is none. A range for a provision the answer does not cite would
+     * stand under it with nothing to read it against. Usually there is one.
+     * The model is not asked to copy it: copying was where it wrote zeros or
+     * a figure no tool returned.
+     */
+    static PenaltyRange penaltyFor(List<Citation> cited, ToolLedger ledger) {
+        PenaltyRange last = null;
+        for (ToolLedger.PenaltyCall call : ledger.penaltyCalls()) {
+            boolean forCited = cited.stream().anyMatch(c ->
+                    Objects.equals(call.law(), c.lawId()) && Objects.equals(call.article(), c.article()));
+            if (forCited) last = call.range();
+        }
+        return last;
+    }
+
+    /**
+     * The getDeadlines results the answer shows: those its options link, in
+     * their order, then, for each call none of whose deadlines is linked,
+     * that call's first, which is its shortest window
+     * (ProcedureRepository.deadlines): someone who asked only about the fine
+     * still needs to know the appeal window. A call for "other" is shown only
+     * through its links: that kind holds everything that has no kind of its
+     * own, and its shortest window says nothing about the question.
+     */
+    static List<Deadline> deadlinesFor(List<Option> options, ToolLedger ledger) {
+        Set<Deadline> out = new LinkedHashSet<>();
+        for (Option o : options) ledger.deadline(o.deadlineId()).ifPresent(out::add);
+        for (List<Deadline> call : ledger.deadlineCalls()) {
+            if (call.isEmpty() || "other".equals(call.get(0).kind())) continue;
+            if (call.stream().noneMatch(out::contains)) out.add(call.get(0));
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * The citation with its law and article taken from the chunk id, its part
+     * only when the returned text has it ({@link #partIn}), as its quote the
+     * model's only when it is the returned text verbatim, else the opening of
+     * that part, or of that text, and its "why relevant" as {@link #relevance}
+     * leaves it.
      */
     static Citation asRecorded(Citation c, ToolLedger ledger) {
         String[] id = c.chunkId().split(":", 3);
         boolean wellFormed = id.length >= 2 && !id[0].isBlank() && !id[1].isBlank();
+        String article = wellFormed ? id[1] : c.article();
         String text = ledger.chunkText(c.chunkId()).orElse(null);
-        String quote = verbatim(c.quote(), text) ? c.quote().strip() : opening(text);
-        return new Citation(c.chunkId(),
-                wellFormed ? id[0] : c.lawId(),
-                wellFormed ? id[1] : c.article(),
-                quote, c.whyRelevant());
+        String part = partIn(c.part(), article, text);
+        String quote = verbatim(c.quote(), text) ? c.quote().strip()
+                : opening(part == null ? text : fromPart(text, part));
+        return new Citation(c.chunkId(), wellFormed ? id[0] : c.lawId(), article, part, quote,
+                relevance(c.whyRelevant(), text));
+    }
+
+    /** Characters of a citation's "why relevant" served; the model is asked for fewer (ChatService.WHY_ASKED). */
+    static final int WHY_CHARS = 160;
+
+    /**
+     * The model's "why relevant" as served: null when it is the cited text
+     * copied out ({@link #verbatim}), which is no reason and is shown above
+     * it as the law's own words anyway; else cut at a word near
+     * {@link #WHY_CHARS}. Asked for one short sentence, the model on the small
+     * GPU still copied whole provisions into it, hundreds of characters a
+     * citation, and a figure in a copy that no tool returned refused the
+     * answer.
+     */
+    static String relevance(String why, String text) {
+        if (why == null || why.isBlank() || verbatim(why, text)) return null;
+        String s = why.strip();
+        if (s.length() <= WHY_CHARS) return s;
+        int cut = s.lastIndexOf(' ', WHY_CHARS);
+        return s.substring(0, cut > WHY_CHARS / 2 ? cut : WHY_CHARS).strip() + "…";
+    }
+
+    /**
+     * The part the model named, as printed ("5", "5.3"), when a line of the
+     * returned text opens with it; else null. A chunk of a long article holds
+     * several parts (14.7:p1 holds 1 to 6): without the part, the citation
+     * showed part 1's words under an answer about part 5. The model writes
+     * "14.7.5" or "5 дахь хэсэг" as well as "5"; all three are part 5. A part
+     * the text does not have is dropped, never shown: the site shows it as
+     * the law's own numbering.
+     */
+    static String partIn(String named, String article, String text) {
+        if (named == null || named.isBlank() || text == null) return null;
+        String p = LawTools.normalizePart(article, named);
+        return p != null && !p.isEmpty() && partLine(p).matcher(text).find() ? p : null;
+    }
+
+    /** The text from the line that opens with {@code part}. */
+    static String fromPart(String text, String part) {
+        Matcher m = partLine(part).matcher(text);
+        return m.find() ? text.substring(m.start()) : text;
+    }
+
+    /** "5." opening a line, not "5.1." (an item of part 5) nor "51.". */
+    private static Pattern partLine(String part) {
+        return Pattern.compile("(?m)^" + Pattern.quote(part) + "\\.(?![0-9⁰¹²³⁴⁵⁶⁷⁸⁹])");
     }
 
     /** Characters of a provision shown under a citation the model did not quote. */

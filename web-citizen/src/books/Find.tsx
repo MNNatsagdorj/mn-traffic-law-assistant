@@ -1,6 +1,7 @@
 // The search field, the filter and the not-read states the Дүрэм and
 // Торгууль pages share.
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { CheckIcon, ChevronIcon } from '../ui/icons';
 
 /** Lower case, one space: what a search compares. */
 export function fold(text: string | null | undefined): string {
@@ -25,16 +26,107 @@ export function SearchField({ label, placeholder, value, onChange }: {
   );
 }
 
+export interface Choice { value: string; label: string; badge?: string }
+
+/**
+ * The number of a provision or a chapter, as on the rows below. In a list,
+ * every badge is as wide as the widest (in digits), so the names line up.
+ */
+function Badge({ children, digits }: { children: ReactNode; digits?: number }) {
+  return (
+    <span className="tabular shrink-0 inline-block text-center text-[13px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent"
+          style={digits ? { minWidth: `calc(${digits}ch + 0.75rem)` } : undefined}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * One of a list, or all of it. Not a native <select>: its list is the
+ * browser's own popup, which on a desktop (and a phone emulated on one) runs
+ * past the page with names too long for it. This list opens in the page, as
+ * wide as the field, and long names wrap. A listbox to assistive technology:
+ * arrows move, Enter chooses, Escape and a tap outside close it.
+ */
 export function Filter({ label, all, value, options, onChange }: {
-  label: string; all: string; value: string; options: { value: string; label: string }[];
+  label: string; all: string; value: string; options: Choice[];
   onChange: (value: string) => void;
 }) {
+  const id = useId();
+  const items: Choice[] = useMemo(() => [{ value: '', label: all }, ...options], [all, options]);
+  const digits = Math.max(0, ...options.map(o => o.badge?.length ?? 0));
+  const chosen = Math.max(0, items.findIndex(o => o.value === value));
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(chosen);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    // The page scrolls only as far as it must to show the whole list.
+    list.current?.scrollIntoView?.({ block: 'nearest' });
+    list.current?.focus({ preventScroll: true });
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [open]);
+
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, active, id]);
+
+  const show = () => { setActive(chosen); setOpen(true); };
+  const close = () => { setOpen(false); button.current?.focus(); };
+  const choose = (at: number) => { onChange(items[at].value); close(); };
+
+  const onButtonKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); show(); }
+  };
+  const onListKey = (e: KeyboardEvent<HTMLUListElement>) => {
+    const last = items.length - 1;
+    const moves: Record<string, () => number> = {
+      ArrowDown: () => Math.min(active + 1, last), ArrowUp: () => Math.max(active - 1, 0),
+      Home: () => 0, End: () => last,
+    };
+    if (moves[e.key]) { e.preventDefault(); setActive(moves[e.key]()); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(active); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.key === 'Tab') setOpen(false);
+  };
+
+  const current = items[chosen];
   return (
-    <select aria-label={label} value={value} onChange={e => onChange(e.target.value)}
-            className="w-full h-11 rounded-xl border border-field bg-card px-3 text-[16px] text-ink">
-      <option value="">{all}</option>
-      {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </select>
+    <div ref={root} className="relative">
+      <button ref={button} type="button" aria-haspopup="listbox" aria-expanded={open} aria-controls={`${id}-list`}
+              aria-labelledby={`${id}-label ${id}-badge ${id}-value`} onClick={() => (open ? setOpen(false) : show())}
+              onKeyDown={onButtonKey}
+              className="press w-full h-11 flex items-center gap-2.5 rounded-xl border border-field bg-card pl-3.5 pr-3 text-left text-[16px] text-ink hover:border-accent/50">
+        <span id={`${id}-label`} className="sr-only">{label}</span>
+        {current.badge && <span id={`${id}-badge`} className="contents"><Badge>{current.badge}</Badge></span>}
+        <span id={`${id}-value`} className="flex-1 min-w-0 truncate">{current.label}</span>
+        <ChevronIcon className={'w-4 h-4 text-muted shrink-0 transition-transform duration-200 ease-out '
+          + (open ? 'rotate-180' : '')} />
+      </button>
+      {open && (
+        <ul ref={list} id={`${id}-list`} role="listbox" tabIndex={-1} aria-label={label}
+            aria-activedescendant={`${id}-${active}`} onKeyDown={onListKey}
+            className="appear origin-top absolute z-20 inset-x-0 top-full mt-1.5 py-1 max-h-[min(60vh,26rem)] overflow-y-auto overscroll-contain rounded-xl border border-line bg-card shadow-lg shadow-black/10 dark:shadow-black/40 focus:outline-none">
+          {items.map((o, i) => (
+            <li key={o.value || '*'} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
+                onClick={() => choose(i)} onPointerMove={() => setActive(i)}
+                className={'flex items-start gap-2.5 min-h-11 px-3.5 py-2.5 text-[15px] leading-[1.45] cursor-pointer select-none '
+                  + (i === active ? 'bg-elevated ' : '') + (i === chosen ? 'font-semibold text-ink' : 'text-ink')}>
+              {o.badge && <span className="mt-px"><Badge digits={digits}>{o.badge}</Badge></span>}
+              <span className="flex-1 min-w-0 break-words">{o.label}</span>
+              <CheckIcon className={'w-4 h-4 shrink-0 mt-[3px] text-accent ' + (i === chosen ? '' : 'invisible')} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

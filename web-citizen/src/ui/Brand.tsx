@@ -9,7 +9,8 @@ export function Brand() {
       </div>
       <div className="min-w-0">
         <h1 className="text-[17px] font-bold tracking-[-0.02em] leading-tight truncate">Замын Хууль</h1>
-        <p className="text-[13px] text-muted truncate leading-tight">Замын хөдөлгөөний хуулийн мэдээллийн туслах</p>
+        {/* Too long for a phone's header, where only its first words would show. */}
+        <p className="hidden sm:block text-[13px] text-muted truncate leading-tight">Замын хөдөлгөөний хуулийн мэдээллийн туслах</p>
       </div>
     </div>
   );

@@ -28,6 +28,21 @@ interface Asking {
 
 const AskContext = createContext<Asking | null>(null);
 
+/** The backend's step while a question waits its turn at the model (ChatService.WAITING). */
+const WAITING = 'Дараалалд хүлээж байна';
+
+/**
+ * The steps with the new one added. A step repeated is not added twice, and
+ * a new count of the questions ahead replaces the old one: "2 ahead", "1
+ * ahead" is one line that counts down, not two that look like work done.
+ */
+export function withStep(steps: string[], step: string): string[] {
+  const last = steps.at(-1);
+  if (last === step) return steps;
+  if (last?.startsWith(WAITING) && step.startsWith(WAITING)) return [...steps.slice(0, -1), step];
+  return [...steps, step];
+}
+
 /**
  * The thread. It lives above the pages, so looking at the help page does not
  * lose an answer, and only in memory, so closing the page does.
@@ -44,8 +59,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
   const run = useCallback((id: number, question: string) => {
     const controller = new AbortController();
     running.current = controller;
-    ask(question, step => patch(id, t => (t.steps.at(-1) === step ? {} : { steps: [...t.steps, step] })),
-        controller.signal)
+    ask(question, step => patch(id, t => ({ steps: withStep(t.steps, step) })), controller.signal)
       .then(answer => patch(id, () => ({ status: 'done', answer })))
       .catch((e: unknown) => {
         if (controller.signal.aborted || isAbort(e)) {

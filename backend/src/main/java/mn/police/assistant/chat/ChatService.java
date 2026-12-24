@@ -10,15 +10,22 @@ import mn.police.assistant.tools.ProcedureTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.util.json.JsonParser;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
+import java.lang.reflect.RecordComponent;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -50,9 +57,16 @@ public class ChatService {
 
     private static final String SYSTEM = """
         %s
-        Иргэдэд тохиолдсон нөхцөл байдалд нь
-        ЮУ ХИЙХ ЁСТОЙ, ЯМАР СОНГОЛТ байгаа, ЯМАР ХУГАЦАА нөхцөж байгааг
-        тайлбарлана. Зөвхөн торгуулийн дүн хэлэх нь хангалтгүй.
+        Хоёр төрлийн асуулт ирнэ:
+        - МЭДЭЭЛЭЛ асуусан бол (жишээ нь "Хотын доторх хурдны хязгаар хэд
+          вэ?", "Хамгаалах бүсийг хэн зүүх ёстой вэ?"): situationSummary-д
+          хуулийн заалт дээр үндэслэн 1–2 өгүүлбэрээр ШУУД хариулж, тэр
+          заалтыг citations-д иш татна. immediateSteps, options-ыг хоосон []
+          үлдээнэ. Алхам, сонголт зохиохгүй.
+        - Иргэнд НӨХЦӨЛ БАЙДАЛ тохиолдсон бол (жишээ нь "Осол гарлаа, одоо
+          яах вэ?"): ЮУ ХИЙХ ЁСТОЙ, ЯМАР СОНГОЛТ байгаа, ЯМАР ХУГАЦАА
+          нөхцөж байгааг тайлбарлана. Зөвхөн торгуулийн дүн хэлэх нь
+          хангалтгүй.
 
         ДҮРЭМ:
         1. ЗӨВХӨН монгол хэлээр, кирилл үсгээр хариулна. Өөр хэл хэрэглэхгүй.
@@ -81,8 +95,12 @@ public class ChatService {
             болон цагдаагийн тусламж авахыг зөвлөнө.
         11. Хариултын доор тогтсон анхааруулгыг систем өөрөө нэмнэ: та
             анхааруулга бичихгүй.
-        12. penalty, deadlines талбарт хэрэгслийн буцаасан утгыг яг хуулж
-            бичнэ. citations-д зөвхөн хэрэгслийн буцаасан chunkId-г бичнэ.
+        12. Торгууль, хугацааг систем хэрэгслийн үр дүнгээс өөрөө нэмж
+            харуулна: та тэдгээрийг JSON-д бичихгүй. Сонголт хугацаатай
+            холбоотой бол getDeadlines-ийн буцаасан id-г deadlineId-д бичнэ,
+            үгүй бол null. citations-д зөвхөн хэрэгслийн буцаасан chunkId-г
+            бичнэ. part-д хамаарах хэсгийн дугаарыг бичнэ: бичвэрт мөрийн
+            эхэнд байгаа дугаар ("5.Жолооч:" бол "5").
         13. ТОВЧ бичнэ: хариулт урт байх тусам удаан, уншихад хэцүү.
             situationSummary 1–2 өгүүлбэр. immediateSteps 4 хүртэл, тус бүр
             нэг богино өгүүлбэр. options 3 хүртэл; descriptionMn, costMn тус
@@ -90,9 +108,11 @@ public class ChatService {
             өгүүлбэр; заалтын бичвэрийг хуулж бичихгүй, систем өөрөө
             харуулна. Нэг зүйлийг хоёр удаа бичихгүй.
 
-        Хэрэглэгч ярианы хэлээр бичдэг ("машин мөргөчихлөө"), хууль албан ёсны
-        нэр томьёо хэрэглэдэг ("зам тээврийн осол"). Хайхдаа албан ёсны нэр
-        томьёо руу хөрвүүлж хайна.
+        Систем асуултаар нь нэг удаа хайж, үр дүнг нь өгсөн байна. Тэр
+        хангалтгүй бол л searchLaw-г дахин дуудна. Хэрэглэгч ярианы хэлээр
+        бичдэг ("машин мөргөчихлөө"), хууль албан ёсны нэр томьёо хэрэглэдэг
+        ("зам тээврийн осол"): дахин хайхдаа албан ёсны нэр томьёо руу
+        хөрвүүлж хайна. Асуултад байхгүй зүйл нэмж хайхгүй.
         """;
 
     /** Qwen3's soft switch: thinking doubles latency and is not needed here. */
@@ -100,40 +120,75 @@ public class ChatService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** The answer's format instructions, as the model is shown them (modelFormat). */
+    static final String FORMAT = modelFormat(new BeanOutputConverter<>(AnswerContract.class));
+
+    /**
+     * The step shown while a question waits for the model (ModelGate). The
+     * citizen site shows each new count in place of the one before; it
+     * recognises the step by these opening words.
+     */
+    static final String WAITING = "Дараалалд хүлээж байна: таны өмнө %d асуулт байна";
+
     private final ChatClient client;
     private final LawTools lawTools;
     private final QaLogWriter qaLog;
+    private final ModelGate gate;
     private final BeanOutputConverter<AnswerContract> converter =
             new BeanOutputConverter<>(AnswerContract.class);
-    private final String format = modelFormat(converter);
 
     public ChatService(ChatModel model, LawTools lawTools,
-                       ProcedureTools procedureTools, QaLogWriter qaLog,
+                       ProcedureTools procedureTools, QaLogWriter qaLog, ModelGate gate,
                        @Value("${app.branding.official:false}") boolean official,
                        @Value("${app.llm.disable-thinking:true}") boolean disableThinking) {
         this.lawTools = lawTools;
         this.qaLog = qaLog;
+        this.gate = gate;
         this.client = ChatClient.builder(model)
                 .defaultSystem(systemPrompt(official, disableThinking))
                 .defaultTools(lawTools, procedureTools)
                 .build();
     }
 
+    /**
+     * The rules, then the answer's format instructions, then Qwen3's switch.
+     *
+     * <p>The format is here, not after the question: a model server keeps the
+     * start of the previous prompt it read (llama.cpp's prompt cache, vLLM's
+     * prefix caching) and reads only from the first token that differs. The
+     * system prompt and the tools are the same for every question, so they
+     * are read once; the format, about 550 tokens, was read again with every
+     * question, some 25 seconds each on a CPU.
+     */
     static String systemPrompt(boolean official, boolean disableThinking) {
         return SYSTEM.formatted(official ? INTRO_OFFICIAL : INTRO_INDEPENDENT)
+                + "\n" + FORMAT
                 + (disableThinking ? NO_THINK : "");
     }
 
-    /** The JSON format instructions appended to every question. */
-    String formatInstructions() { return format; }
+    /**
+     * The longest whyRelevant the schema allows; what is served is cut at
+     * AnswerValidator.WHY_CHARS. A length, not a description: given one
+     * ("Нэг богино өгүүлбэр: энэ заалт яагаад хамаатай…"), the 4B opened every
+     * whyRelevant with its words.
+     */
+    static final int WHY_ASKED = 120;
 
     /**
      * The format instructions with the answer's schema less the fields the
      * service fills in itself: the disclaimer (fixed text) and a citation's
      * law, article and quote (from its chunk id and the text the tool
-     * returned for it, AnswerValidator.asRecorded).
-     * The model is not asked to write what is overwritten: every word it
-     * writes is time, minutes of it on a CPU. Compact, for the same reason.
+     * returned for it, AnswerValidator.asRecorded). The penalty and the
+     * deadlines are the service's too (AnswerValidator.penaltyFor and
+     * deadlinesFor), but stay, cut down to a cue (below). A citation's part is the model's
+     * to name, and the service keeps it only when the text has it. The model
+     * is not asked to write what is overwritten: every word it writes is
+     * time, minutes of it on a CPU. Compact, for the same reason.
+     *
+     * <p>The properties are in the order the answer is read, summary first.
+     * The schema lists them alphabetically, and the model writes them in the
+     * order it is shown them: citations first, the summary last, after the
+     * token limit had been reached.
      */
     static String modelFormat(BeanOutputConverter<AnswerContract> converter) {
         String schema = converter.getJsonSchema();
@@ -141,18 +196,95 @@ public class ChatService {
         try {
             ObjectNode root = (ObjectNode) JSON.readTree(schema);
             drop(root, "disclaimer");
-            if (!(root.at("/properties/citations/items") instanceof ObjectNode citation)) {
-                throw new IllegalStateException("no citation schema at /properties/citations/items");
-            }
+            // The penalty and the deadlines are the service's (whatever the
+            // model writes there is ignored), but they stay in the schema, small
+            // and optional. All their fields were required, so the model wrote
+            // them even with no tool result to copy: zeros, or a figure of its
+            // own. Left out altogether, they took away the model's cue to look
+            // things up first: the 4B called searchLaw first with a probability
+            // of 0.38–0.43 instead of 0.99 (first token, on Ollama, 2026-12-24).
+            // This shape brought it back to 0.93–0.98.
+            ObjectNode penalty = property(root, "penalty");
+            keepOnly(penalty, "unitsMin", "unitsMax");
+            order(penalty, AnswerContract.PenaltyRange.class);
+            keepOnly(items(root, "deadlines"), "id");
+            unrequire(root, "penalty");
+            unrequire(root, "deadlines");
+            ObjectNode citation = items(root, "citations");
             drop(citation, "lawId");
             drop(citation, "article");
             // Copying provisions out was most of what the model wrote: the
             // service shows the cited text's opening instead.
             drop(citation, "quote");
+            // Asked for one short sentence in the rules, the model on the small
+            // GPU still copied whole provisions in here.
+            property(citation, "whyRelevant").put("maxLength", WHY_ASKED);
+            ObjectNode option = items(root, "options");
+            // An integer was required, so "no deadline" was written as 0.
+            property(option, "deadlineId").set("type", JSON.createArrayNode().add("integer").add("null"));
+            order(root, AnswerContract.class);
+            order(option, AnswerContract.Option.class);
+            order(citation, AnswerContract.Citation.class);
             if (!full.contains(schema)) throw new IllegalStateException("the format does not hold its schema");
             return full.replace(schema, JSON.writeValueAsString(root));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static ObjectNode items(ObjectNode object, String array) {
+        if (!(property(object, array).get("items") instanceof ObjectNode items)) {
+            throw new IllegalStateException("no item schema for " + array + " in the answer schema");
+        }
+        return items;
+    }
+
+    private static ObjectNode property(ObjectNode object, String name) {
+        if (!(object.get("properties") instanceof ObjectNode properties)
+                || !(properties.get(name) instanceof ObjectNode property)) {
+            throw new IllegalStateException("no property " + name + " in the answer schema");
+        }
+        return property;
+    }
+
+    /** The object's properties, and its required list, in the order of the record's components. */
+    private static void order(ObjectNode object, Class<? extends Record> type) {
+        ObjectNode properties = (ObjectNode) object.get("properties");
+        ObjectNode ordered = JSON.createObjectNode();
+        for (RecordComponent c : type.getRecordComponents()) {
+            if (properties.has(c.getName())) ordered.set(c.getName(), properties.get(c.getName()));
+        }
+        if (ordered.size() != properties.size()) {
+            throw new IllegalStateException("a property of " + type.getSimpleName() + " is not one of its components");
+        }
+        object.set("properties", ordered);
+        if (object.get("required") instanceof ArrayNode required) {
+            ArrayNode inOrder = JSON.createArrayNode();
+            ordered.fieldNames().forEachRemaining(name -> {
+                for (var r : required) if (name.equals(r.asText())) inOrder.add(name);
+            });
+            object.set("required", inOrder);
+        }
+    }
+
+    /** The object with only these properties, required as they were. */
+    private static void keepOnly(ObjectNode object, String... names) {
+        List<String> keep = List.of(names);
+        List<String> others = new java.util.ArrayList<>();
+        object.get("properties").fieldNames().forEachRemaining(n -> { if (!keep.contains(n)) others.add(n); });
+        others.forEach(n -> drop(object, n));
+        if (object.get("properties").size() != keep.size()) {
+            throw new IllegalStateException("not every one of " + keep + " is in the answer schema");
+        }
+    }
+
+    /** The property stays, but the model may leave it out. */
+    private static void unrequire(ObjectNode object, String property) {
+        property(object, property);
+        if (object.get("required") instanceof ArrayNode required) {
+            for (int i = required.size() - 1; i >= 0; i--) {
+                if (property.equals(required.get(i).asText())) required.remove(i);
+            }
         }
     }
 
@@ -176,22 +308,34 @@ public class ChatService {
      * {@link ToolLedger}; the model's JSON is then checked against it and
      * anything that does not trace to a tool result turns into a refusal.
      *
-     * @throws ModelUnavailableException when the model server cannot be reached;
-     *         that is an outage, not "no legal basis found". Nothing is logged then.
+     * @param progress told each step as it starts, in the words the page shows
+     * @throws ModelUnavailableException when the model server cannot be reached,
+     *         or the question was given up while it waited for its turn; that
+     *         is an outage, not "no legal basis found". Nothing is logged then.
      */
-    public AnswerContract answer(String question, String clientAddress, Consumer<ToolLedger.Step> progress) {
+    public AnswerContract answer(String question, String clientAddress, Consumer<String> progress) {
         long started = System.nanoTime();
-        ToolLedger ledger = new ToolLedger(progress);
+        Consumer<String> say = progress == null ? s -> {} : progress;
+        ToolLedger ledger = new ToolLedger(step -> say.accept(step.mn));
+        // Searched before the model's turn, and before waiting for it: a
+        // search needs no model.
+        List<Message> conversation = conversation(question, ledger);
         ChatResponse response;
-        try {
-            // Format instructions are appended as plain text, not through a
-            // template parameter: the question is user input, and a user's
-            // "{" must never reach the template renderer.
+        // The model is held for all the rounds of this question: a question
+        // in between would push this one's prompt out of the server's cache.
+        try (ModelGate.Turn turn = gate.enter(ahead -> tell(say, WAITING.formatted(ahead)))) {
+            // The question as a message, not through a template parameter: it
+            // is user input, and a user's "{" must never reach the template
+            // renderer. The format is in the system prompt.
             response = client.prompt()
-                    .user(question + "\n\n" + formatInstructions())
+                    .messages(conversation)
                     .toolContext(Map.of(ToolLedger.KEY, ledger))
                     .call()
                     .chatResponse();
+        } catch (InterruptedException e) {
+            // The reader went away while the question waited.
+            Thread.currentThread().interrupt();
+            throw new ModelUnavailableException(e);
         } catch (RuntimeException e) {
             throw new ModelUnavailableException(e);
         }
@@ -216,9 +360,49 @@ public class ChatService {
             served = r.answer().withDisclaimer(lawTools.disclaimer());
         }
         // Encrypted (QaLogWriter); a failed write does not fail the answer.
-        qaLog.record(question, served, ledger.chunkIds(), !r.ok(),
+        qaLog.record(question, served, ledger.chunkIds(), r.reason(),
                 (System.nanoTime() - started) / 1_000_000, clientAddress);
         return served;
+    }
+
+    /** The id of the search the service runs with the question itself (conversation). */
+    static final String QUESTION_SEARCH = "search_question";
+
+    /**
+     * The question, then a searchLaw call with the question itself as the
+     * query and what it returned, as if the model had made it. The model goes
+     * on from there: it may search again, in the law's own terms, and call
+     * the other tools. When the search fails (the embedding server is down),
+     * the question alone, and the model searches as before.
+     *
+     * <p>Left to the model, the first search went wrong two ways (Qwen3-4B on
+     * the GPU, 2026-12-24). It rewrote the query and lost the answer: asked
+     * which vehicles a B licence covers, it searched "… тээврийн осол"
+     * (traffic accident, in no word of the question) and got the rules for a
+     * broken brake, while the question as typed, even in Latin letters, finds
+     * Дүрэм 2.1, the definition of the categories, among the first five hits.
+     * Or it did not search at all: it wrote the search as the answer, or
+     * answered at once. And the model's first turn was 15 to 25 seconds of
+     * writing a query.
+     */
+    List<Message> conversation(String question, ToolLedger ledger) {
+        UserMessage asked = new UserMessage(question);
+        String hits;
+        try {
+            hits = JsonParser.toJson(lawTools.searchLaw(question, null,
+                    new ToolContext(Map.of(ToolLedger.KEY, ledger))));
+        } catch (RuntimeException e) {
+            log.warn("search with the question failed: {}", e.getClass().getSimpleName());
+            return List.of(asked);
+        }
+        AssistantMessage call = AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall(QUESTION_SEARCH, "function", "searchLaw",
+                        JsonParser.toJson(Map.of("query", question)))))
+                .build();
+        ToolResponseMessage result = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw", hits)))
+                .build();
+        return List.of(asked, call, result);
     }
 
     /**
@@ -246,16 +430,25 @@ public class ChatService {
      * request runs on the reader's own thread and each step goes out as it
      * happens.
      */
-    static Flux<ChatEvent> stream(Function<Consumer<ToolLedger.Step>, AnswerContract> work) {
+    static Flux<ChatEvent> stream(Function<Consumer<String>, AnswerContract> work) {
         return Flux.<ChatEvent>create(sink -> {
             try {
-                AnswerContract a = work.apply(step -> sink.next(ChatEvent.progress(step.mn)));
+                AnswerContract a = work.apply(step -> sink.next(ChatEvent.progress(step)));
                 sink.next(ChatEvent.answer(a));
                 sink.complete();
             } catch (RuntimeException e) {
                 sink.error(e);
             }
         }).subscribeOn(Schedulers.boundedElastic(), false);
+    }
+
+    /** A closed client connection must not fail the question. */
+    private static void tell(Consumer<String> say, String step) {
+        try {
+            say.accept(step);
+        } catch (RuntimeException ignored) {
+            // as ToolLedger.step
+        }
     }
 
     /** The model stopped because it reached max-tokens, not because it had finished. */

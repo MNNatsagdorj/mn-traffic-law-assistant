@@ -17,12 +17,13 @@ import java.util.function.Consumer;
 /**
  * What the tools actually returned during one chat request.
  *
- * <p>The model writes the final JSON, including the penalty and deadline
- * blocks, by copying from tool results. Copying is where an 8B model
- * transposes digits, keeps a figure the tool never returned, or cites a chunk
- * it never saw. The ledger is the record the answer is checked against
- * afterwards, so "amounts come only from the tables" is enforced at the
- * output, not only asked for in the prompt.
+ * <p>The model writes the final JSON by copying from tool results. Copying is
+ * where a small model transposes digits, keeps a figure the tool never
+ * returned, or cites a chunk it never saw. The ledger is the record the
+ * answer is checked against afterwards, so "amounts come only from the
+ * tables" is enforced at the output, not only asked for in the prompt. The
+ * penalty and the deadlines an answer shows are not copied at all: the
+ * service takes them from here (AnswerValidator.penaltyFor, deadlinesFor).
  *
  * <p>One instance per request, passed to the tools through Spring AI's
  * {@link ToolContext}. Tools called outside a chat request (tests, scripts)
@@ -50,9 +51,16 @@ public final class ToolLedger {
     private final Consumer<Step> progress;
     private final Set<String> chunkIds = ConcurrentHashMap.newKeySet();
     private final Map<String, String> chunkTexts = new ConcurrentHashMap<>();
-    private final List<PenaltyRange> penalties = new CopyOnWriteArrayList<>();
-    private final List<Deadline> deadlines = new CopyOnWriteArrayList<>();
+    private final List<PenaltyCall> penalties = new CopyOnWriteArrayList<>();
+    private final List<List<Deadline>> deadlineCalls = new CopyOnWriteArrayList<>();
     private volatile Long mntPerUnit;
+
+    /**
+     * One range calculatePenalty returned and the provision it was asked
+     * for: the law, the article as stored, and the part (null for the whole
+     * article), as LawTools normalised them.
+     */
+    public record PenaltyCall(String law, String article, String part, PenaltyRange range) {}
 
     public ToolLedger(Consumer<Step> progress) {
         this.progress = progress == null ? s -> {} : progress;
@@ -89,13 +97,14 @@ public final class ToolLedger {
         if (text != null) chunkTexts.merge(id, text, (a, b) -> a.length() >= b.length() ? a : b);
     }
 
-    public void penalty(PenaltyRange p, long mntPerUnit) {
+    public void penalty(String law, String article, String part, PenaltyRange p, long mntPerUnit) {
         this.mntPerUnit = mntPerUnit;
-        if (p != null) penalties.add(p);
+        if (p != null) penalties.add(new PenaltyCall(law, article, part, p));
     }
 
+    /** What one getDeadlines call returned, in its order: shortest window first. */
     public void deadlines(List<Deadline> ds) {
-        deadlines.addAll(ds);
+        deadlineCalls.add(List.copyOf(ds));
         ds.forEach(d -> chunkIds.add(d.chunkId()));
     }
 
@@ -106,60 +115,25 @@ public final class ToolLedger {
         return id == null ? Optional.empty() : Optional.ofNullable(chunkTexts.get(id));
     }
 
-    public List<PenaltyRange> penalties() { return List.copyOf(penalties); }
+    /** Every range calculatePenalty returned, in the order asked. */
+    public List<PenaltyRange> penalties() { return penalties.stream().map(PenaltyCall::range).toList(); }
 
-    public List<Deadline> deadlines() { return List.copyOf(deadlines); }
+    public List<PenaltyCall> penaltyCalls() { return List.copyOf(penalties); }
+
+    /** Every deadline getDeadlines returned, call after call. */
+    public List<Deadline> deadlines() { return deadlineCalls.stream().flatMap(List::stream).toList(); }
+
+    /** What each getDeadlines call returned, in the order called. */
+    public List<List<Deadline>> deadlineCalls() { return List.copyOf(deadlineCalls); }
 
     public Optional<Long> mntPerUnit() { return Optional.ofNullable(mntPerUnit); }
 
-    /**
-     * The recorded result the model's penalty block was copied from. Every
-     * figure the model did write must equal the recorded one; figures it left
-     * out are filled from the record.
-     */
-    public Optional<PenaltyRange> matchPenalty(PenaltyRange m) {
-        if (m == null || (m.unitsMin() == null && m.unitsMax() == null
-                && m.mntMin() == null && m.mntMax() == null)) {
-            return Optional.empty();
-        }
-        return penalties.stream()
-                .filter(r -> agrees(m.unitsMin(), r.unitsMin())
-                        && agrees(m.unitsMax(), r.unitsMax())
-                        && agrees(m.mntMin(), r.mntMin())
-                        && agrees(m.mntMax(), r.mntMax())
-                        && agrees(m.licenceMonthsMin(), r.licenceMonthsMin())
-                        && agrees(m.licenceMonthsMax(), r.licenceMonthsMax())
-                        && agrees(m.detentionDaysMin(), r.detentionDaysMin())
-                        && agrees(m.detentionDaysMax(), r.detentionDaysMax()))
-                .findFirst();
-    }
-
-    /**
-     * The recorded deadline the model's entry was copied from: same window,
-     * same basis, and the same source chunk when the model gave one. Without
-     * a chunk id the window must identify exactly one recorded deadline.
-     */
-    public Optional<Deadline> matchDeadline(Deadline m) {
-        if (m == null) return Optional.empty();
-        List<Deadline> hits = deadlines.stream()
-                .filter(r -> m.value() == r.value()
-                        && Objects.equals(m.unit(), r.unit())
-                        && Objects.equals(m.dayBasis(), r.dayBasis())
-                        && agrees(m.kind(), r.kind())
-                        && agrees(m.chunkId(), r.chunkId()))
-                .distinct()
-                .toList();
-        if (hits.size() == 1) return Optional.of(hits.get(0));
-        if (m.chunkId() != null && !hits.isEmpty()) return Optional.of(hits.get(0));
-        return Optional.empty();
+    /** The deadline a tool returned with this id. */
+    public Optional<Deadline> deadline(Long id) {
+        return id == null ? Optional.empty() : deadlines().stream().filter(d -> id.equals(d.id())).findFirst();
     }
 
     public boolean knowsDeadline(Long id) {
-        return id != null && deadlines.stream().anyMatch(d -> id.equals(d.id()));
-    }
-
-    /** A value the model wrote must equal the recorded one; an omitted value is fine. */
-    private static boolean agrees(Object model, Object recorded) {
-        return model == null || model.equals(recorded);
+        return deadline(id).isPresent();
     }
 }

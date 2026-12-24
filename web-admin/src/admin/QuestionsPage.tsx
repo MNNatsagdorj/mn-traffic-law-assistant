@@ -1,5 +1,6 @@
 // Citizens' questions, as stored: when, which law chunks were found and cited,
-// whether the answer held up. The question and the answer themselves are
+// whether the answer held up and, when it did not, which check it failed
+// (010_refusal_reason.sql). The question and the answer themselves are
 // encrypted; a super-admin opens one at a time, after writing why, and the
 // database records that before it hands them over.
 import { useCallback, useState, type ReactNode } from 'react';
@@ -14,6 +15,44 @@ export const REASON_MIN = 10;
 const CONFIDENCE: Record<string, string> = {
   HIGH: 'Өндөр', MEDIUM: 'Дунд', LOW: 'Бага', INSUFFICIENT: 'Үндэслэлгүй',
 };
+
+// Why the model's answer was refused, as AnswerValidator words it (English, as
+// the backend logs it), in the admin site's words. Every refusal reaches the
+// citizen as the same card; this says which check it failed.
+const REFUSALS: [prefix: string, label: string][] = [
+  ['answer cut at the token limit', 'Хариулт хэт урт болж тасарсан'],
+  ['unparseable model output', 'Загварын хариултыг уншиж чадсангүй'],
+  ['no citation or confidence INSUFFICIENT', 'Эх заалтгүй, эсвэл загвар «үндэслэл хангалтгүй» гэсэн'],
+  ['option without citation', 'Эх заалтгүй сонголт'],
+  ['citation to a chunk no tool returned', 'Хайлтад гараагүй заалтыг иш татсан'],
+  ['option cites a chunk no tool returned', 'Сонголт нь хайлтад гараагүй заалтыг иш татсан'],
+  ['option links an unknown deadline', 'Сонголт нь байхгүй хугацаатай холбогдсон'],
+  ['figure in text not returned by calculatePenalty', 'Торгуулийн хэрэгслээс ирээгүй дүн бичсэн'],
+  ['duration in text not returned by a tool', 'Хэрэгслээс ирээгүй хугацаа бичсэн'],
+  ['not Mongolian', 'Монгол бус хэл холилдсон'],
+];
+
+/** The label for a refusal reason, and what follows its rule (a chunk id, a figure), if anything. */
+export function refusal(reason: string): { label: string; detail: string | null } {
+  for (const [prefix, label] of REFUSALS) {
+    if (reason.startsWith(prefix)) {
+      const rest = reason.slice(prefix.length).replace(/^:\s*/, '').trim();
+      return { label, detail: rest || null };
+    }
+  }
+  return { label: reason, detail: null };
+}
+
+function RefusalCell({ reason }: { reason: string | null | undefined }) {
+  if (!reason) return <span className="text-muted">—</span>;
+  const { label, detail } = refusal(reason);
+  return (
+    <span title={reason}>
+      {label}
+      {detail && <span className="block font-mono text-[12px] text-muted break-all">{detail}</span>}
+    </span>
+  );
+}
 
 export function QuestionsPage() {
   const [ungroundedOnly, setUngroundedOnly] = useState(false);
@@ -46,6 +85,7 @@ export function QuestionsPage() {
                 <th className="font-medium px-3 py-2.5">#</th>
                 <th className="font-medium px-3 py-2.5">Хэзээ</th>
                 <th className="font-medium px-3 py-2.5">Итгэл</th>
+                <th className="font-medium px-3 py-2.5">Татгалзсан шалтгаан</th>
                 <th className="font-medium px-3 py-2.5">Иш татсан</th>
                 <th className="font-medium px-3 py-2.5 text-right">Хугацаа</th>
                 <th className="font-medium px-3 py-2.5 text-right">Үзсэн</th>
@@ -63,6 +103,9 @@ export function QuestionsPage() {
                     </span>
                     {q.refused && <span className="ml-1.5 text-[12px] text-qa" title="Загварын хариулт шалгалтад тэнцээгүй">· татгалзсан</span>}
                   </td>
+                  <td className="px-3 py-2.5 text-[12.5px] min-w-[18ch]" data-testid="refusal">
+                    <RefusalCell reason={q.refusalReason} />
+                  </td>
                   <td className="px-3 py-2.5 font-mono text-[12.5px] break-all">{(q.citedIds ?? []).join(', ') || '—'}</td>
                   <td className="px-3 py-2.5 tabular text-right whitespace-nowrap">
                     {q.latencyMs != null ? `${(q.latencyMs / 1000).toFixed(1)} с` : '—'}
@@ -75,7 +118,7 @@ export function QuestionsPage() {
                 </tr>
               ))}
               {!rows.length && (
-                <tr><td colSpan={7} className="px-3 py-3 text-muted">{loading ? 'Ачаалж байна…' : error ?? 'Асуулт байхгүй байна.'}</td></tr>
+                <tr><td colSpan={8} className="px-3 py-3 text-muted">{loading ? 'Ачаалж байна…' : error ?? 'Асуулт байхгүй байна.'}</td></tr>
               )}
             </tbody>
           </table>

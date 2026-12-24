@@ -47,6 +47,10 @@ app:
     # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
     # roughly doubles latency; ChatService strips a <think> block either way.
     disable-thinking: true
+    # Questions that may use the model server at once; the rest wait their
+    # turn in order and are told how many are ahead (ModelGate). 0: no limit,
+    # for vLLM, which answers several at once. The profile "cpu" sets 1.
+    max-concurrent: 0
   pii:
     # Citizens' questions and answers are stored encrypted with this key
     # (qa_log, 008_admin.sql). 32 random bytes, base64:

@@ -78,6 +78,22 @@ describe('asking', () => {
     expect(screen.getByLabelText('Асуулт')).toHaveAttribute('placeholder', 'Өөр асуулт байна уу?');
   });
 
+  it('shows the place of a question waiting its turn as one line that counts down', async () => {
+    const user = userEvent.setup();
+    open();
+    await askFirst(user);
+
+    await act(async () => server.stream().progress('Дараалалд хүлээж байна: таны өмнө 2 асуулт байна'));
+    await screen.findByText('Дараалалд хүлээж байна: таны өмнө 2 асуулт байна');
+    await act(async () => server.stream().progress('Дараалалд хүлээж байна: таны өмнө 1 асуулт байна'));
+    await screen.findByText('Дараалалд хүлээж байна: таны өмнө 1 асуулт байна');
+    expect(screen.queryByText('Дараалалд хүлээж байна: таны өмнө 2 асуулт байна')).toBeNull();
+    // Its turn came: the wait stays as a step done, the work follows it.
+    await act(async () => server.stream().progress('Хууль тогтоомжоос хайж байна'));
+    await screen.findByText('Хууль тогтоомжоос хайж байна');
+    expect(screen.getByText('Дараалалд хүлээж байна: таны өмнө 1 асуулт байна')).toBeInTheDocument();
+  });
+
   it('lays out the figures as the backend gave them, each with where it comes from', async () => {
     const user = userEvent.setup();
     open();
@@ -114,9 +130,12 @@ describe('asking', () => {
     expect(option).toHaveTextContent('Хугацаа:ажлын 5 өдөр');
     expect(option).toHaveTextContent('Үндэслэл:Зөрчил шалган шийдвэрлэх тухай хууль · 1.12');
     expect(option.textContent!.match(/1\.12/g)).toHaveLength(1);
+    // A provision the answer cites by part is named with it, as in the sources below.
+    const pay2 = within(card).getByText('Шийтгэлийг хүлээн зөвшөөрч төлнө.').closest('li')!;
+    expect(pay2).toHaveTextContent('Үндэслэл:Зөрчлийн тухай хууль · 14.7.9');
 
     const [first, second] = within(card).getAllByTestId('citation');
-    expect(first).toHaveTextContent('Зөрчлийн тухай хууль · 14.7');
+    expect(first).toHaveTextContent('Зөрчлийн тухай хууль · 14.7.9');
     expect(first).toHaveTextContent('Хуулийн бичвэрээс' + ANSWER.citations![0].quote);
     expect(first).toHaveTextContent('Туслахын тайлбар' + ANSWER.citations![0].whyRelevant);
     const link = within(first).getByRole('link', { hidden: true });
@@ -200,7 +219,7 @@ describe('asking', () => {
       situationSummary: '<img src=x onerror=alert(1)> <b>тод</b>',
       citations: [
         ANSWER.citations![0],
-        { chunkId: 'shine:9.9', lawId: 'shine', article: '9.9', quote: null, whyRelevant: '<script>alert(1)</script>' },
+        { chunkId: 'shine:9.9', lawId: 'shine', article: '9.9', part: null, quote: null, whyRelevant: '<script>alert(1)</script>' },
       ],
     });
     expect(card).toHaveTextContent('<img src=x onerror=alert(1)> <b>тод</b>');
@@ -208,7 +227,7 @@ describe('asking', () => {
     // A law the list does not know still has a label.
     expect(within(card).getAllByTestId('citation')[1]).toHaveTextContent('Хуулийн заалт · 9.9');
     // The list was unreadable at first; the answer proves the backend is there now.
-    await waitFor(() => expect(within(card).getAllByTestId('citation')[0]).toHaveTextContent('Зөрчлийн тухай хууль · 14.7'));
+    await waitFor(() => expect(within(card).getAllByTestId('citation')[0]).toHaveTextContent('Зөрчлийн тухай хууль · 14.7.9'));
   });
 
   it('reads an answer whose bytes arrive split in the middle of a letter', async () => {

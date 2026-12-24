@@ -41,6 +41,38 @@ class HybridRetrieverTest {
     }
 
     @Test
+    void aSubChunkIsCitedByEveryPartShownNotOnlyItsFirst() {
+        String text = "14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих\n"
+                + "1.Эрхгүй жолоодсон бол торгоно.\n2.Жолоог шилжүүлсэн бол торгоно.\n"
+                + "5.Жолооч:\n5.1.согтуурсан үедээ жолоодсон;\n5.3.зайлсхийсэн бол торгоно.\n"
+                + "6.Ядарсан үедээ жолоодсон бол торгоно.";
+        var p1 = new Chunk("zorchil:14.7:p1", "zorchil", "14.7", "1",
+                "14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих", text, null, 0);
+        // The heading line is not a number; the items are.
+        assertThat(Chunk.numbersIn(text)).containsExactly("1", "2", "5", "5.1", "5.3", "6");
+        assertThat(p1.citationOf(text)).isEqualTo("14.7 дугаар зүйлийн 1–6 дахь хэсэг");
+        // A sub-chunk that starts at an item, and one that ends at one.
+        var p54 = new Chunk("zorchil:13.10:p5.4", "zorchil", "13.10", "5.4", "13.10 дугаар зүйл. Мал",
+                "13.10 дугаар зүйл. Мал\n5.4.Нэг;\n5.5.Хоёр;\n6.Гурав.", null, 0);
+        assertThat(p54.citationOf(p54.text())).isEqualTo("13.10 дугаар зүйлийн 5.4–6 дахь хэсэг");
+        assertThat(p54.citationOf(p54.text().substring(0, p54.text().indexOf("6.")))).isEqualTo("13.10 дугаар зүйлийн 5.4–5.5 дахь хэсэг");
+        assertThat(p1.citationOf(text.substring(0, text.indexOf("6.Ядарсан")))).isEqualTo("14.7 дугаар зүйлийн 1–5.3 дахь хэсэг");
+        // Cut to fit: the parts left in what was shown.
+        assertThat(p1.citationOf(text.substring(0, text.indexOf("5.Жолооч")))).isEqualTo("14.7 дугаар зүйлийн 1–2 дахь хэсэг");
+        assertThat(p1.citationOf(text.substring(0, text.indexOf("2.Жолоог")))).isEqualTo("14.7 дугаар зүйлийн 1 дахь хэсэг");
+        // A part inserted by amendment; a number earlier than the first is no range.
+        var p12 = new Chunk("zorchil:14.7:p12", "zorchil", "14.7", "12", p1.headingPath(),
+                "12.Нэг.\n12¹.Хоёр.", null, 0);
+        assertThat(p12.citationOf(p12.text())).isEqualTo("14.7 дугаар зүйлийн 12–12¹ дахь хэсэг");
+        assertThat(p12.citationOf("12.Нэг.\n3.Гурав.")).isEqualTo("14.7 дугаар зүйлийн 12 дахь хэсэг");
+        // A clause of the rules, and a whole article, are cited as before.
+        var d = new Chunk("durem:12.2", "durem", "12.2", null, "Арван хоёр. Хурд > 12.2", "12.2.Хурд.\n1.Нэг.", null, 0);
+        assertThat(d.citationOf(d.text())).isEqualTo("Замын хөдөлгөөний дүрмийн 12.2");
+        var whole = new Chunk("zorchil:14.11", "zorchil", "14.11", null, "14.11 дүгээр зүйл. Усан замын", "1.А\n2.Б", null, 0);
+        assertThat(whole.citationOf(whole.text())).isEqualTo("14.11 дүгээр зүйл");
+    }
+
+    @Test
     void lexicalTermsAreContentWordsNotTheWholeQuestion() {
         // The whole question as one pattern never cleared word_similarity's
         // threshold; each content word is matched on its own instead.

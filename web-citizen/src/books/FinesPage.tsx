@@ -32,6 +32,8 @@ export function FinesPage() {
     title: a.title ?? a.article ?? '',
     parts: (a.parts ?? []).map(p => ({ ...p, sanctions: p.sanctions ?? [], folded: fold(p.text) })),
   })), [data]);
+  const options = useMemo(() => articles.map(a => ({ value: a.key, label: shortTitle(a.title), badge: a.article })),
+    [articles]);
 
   const needle = fold(deferred);
   const shown = articles
@@ -48,7 +50,8 @@ export function FinesPage() {
   return (
     <section className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
       <div className="max-w-[720px] mx-auto space-y-3 pb-6">
-        <div className="flex items-start justify-between gap-3 px-0.5">
+        {/* On a phone the unit goes under the text, which keeps the full width. */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3 px-0.5">
           <div className="min-w-0">
             <h2 className="text-[22px] font-bold tracking-[-0.02em]">Торгууль</h2>
             <p className="text-[14px] text-muted leading-snug">
@@ -56,7 +59,7 @@ export function FinesPage() {
             </p>
           </div>
           {data && (
-            <span className="tabular shrink-0 text-[13px] font-medium px-2.5 py-0.5 rounded-full bg-card border border-line text-muted">
+            <span className="tabular self-start shrink-0 text-[13px] font-medium px-2.5 py-0.5 rounded-full bg-card border border-line text-muted">
               1 нэгж = {grouped(data.mntPerUnit)} ₮
             </span>
           )}
@@ -83,7 +86,7 @@ export function FinesPage() {
 
         <SearchField label="Торгуулиас хайх" placeholder="Зөрчил, түлхүүр үгээр хайх…" value={query} onChange={setQuery} />
         <Filter label="Зүйл" all="Бүх зүйл" value={article} onChange={setArticle}
-                options={articles.map(a => ({ value: a.key, label: `${a.article} · ${shortTitle(a.title)}` }))} />
+                options={options} />
 
         {data ? (
           <>

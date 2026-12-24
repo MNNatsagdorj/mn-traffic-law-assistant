@@ -86,15 +86,23 @@ describe('provisions', () => {
   });
 
   it('labels a citation by law and article, with or without the list of laws', () => {
-    const c = { chunkId: 'zorchil:14.7:p7', lawId: 'zorchil', article: '14.7', quote: null, whyRelevant: null };
+    const c = { chunkId: 'zorchil:14.7:p7', lawId: 'zorchil', article: '14.7', part: null, quote: null, whyRelevant: null };
     expect(citationLabel(c, LAWS)).toBe('Зөрчлийн тухай хууль · 14.7');
     expect(citationLabel(c, new Map())).toBe('Хуулийн заалт · 14.7');
     expect(citationLabel({ ...c, article: null }, LAWS)).toBe('Зөрчлийн тухай хууль');
+    // The part the answer names: a chunk of a long article holds several.
+    expect(citationLabel({ ...c, part: '9' }, LAWS)).toBe('Зөрчлийн тухай хууль · 14.7.9');
+    expect(citationLabel({ ...c, part: '5.3' }, LAWS)).toBe('Зөрчлийн тухай хууль · 14.7.5.3');
+    expect(citationLabel({ ...c, article: null, part: '9' }, LAWS)).toBe('Зөрчлийн тухай хууль');
     expect(chunkLabel('zorchil:14.7:p7', LAWS)).toBe('Зөрчлийн тухай хууль · 14.7');
     expect(chunkLabel('avliga:2¹', LAWS)).toBe('Хуулийн заалт · 2¹');
     expect(chunkLabel('durem', LAWS)).toBe('Замын хөдөлгөөний дүрэм');
     expect(chunkLabel(null, LAWS)).toBeNull();
     expect(chunkLabel('', LAWS)).toBeNull();
+    // An id the answer cites is labelled as its citation is, with the part named.
+    const cited = [{ ...c, part: '9' }];
+    expect(chunkLabel('zorchil:14.7:p7', LAWS, cited)).toBe('Зөрчлийн тухай хууль · 14.7.9');
+    expect(chunkLabel('zorchil:14.7:p8', LAWS, cited)).toBe('Зөрчлийн тухай хууль · 14.7');
   });
 
   it('makes a link only of an http address', () => {

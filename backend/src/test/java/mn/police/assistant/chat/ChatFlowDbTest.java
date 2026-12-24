@@ -40,9 +40,11 @@ import static org.mockito.Mockito.when;
 /**
  * The whole chat path — Spring AI's OpenAI client, real tool calling, the
  * per-request ledger, validation, the HTTP endpoints — against the loaded
- * database, with a scripted stand-in for the model server. The script makes
- * the same three moves a model would (search, then penalty + deadlines, then
- * the JSON answer), building the answer from the tool results it was sent,
+ * database, with a scripted stand-in for the model server. The service has
+ * searched with the question before the first round (ChatService.conversation);
+ * the script then makes the moves a model would (the article, its penalty and
+ * the deadlines, then the JSON answer; a search of its own first, when the
+ * service's failed), building the answer from the tool results it was sent,
  * so the test controls exactly what the "model" copies correctly or not.
  */
 @EnabledIfEnvironmentVariable(named = "IT_DB_URL", matches = ".+")
@@ -97,37 +99,100 @@ class ChatFlowDbTest {
         finish = "stop";
         // A fixed unit vector: the dense arm returns something, the lexical
         // arm does the work. Retrieval quality is not under test here.
+        when(embeddings.embedQuery(anyString())).thenReturn(toLiteral(unit()));
+    }
+
+    static float[] unit() {
         float[] v = new float[1024];
         java.util.Arrays.fill(v, (float) (1 / Math.sqrt(1024)));
-        when(embeddings.embedQuery(anyString())).thenReturn(toLiteral(v));
+        return v;
     }
 
     @AfterAll
     static void stop() { llm.stop(0); }
 
     @Test
-    void faithfulAnswerPassesWithTheToolsNumbers() {
+    void faithfulAnswerPassesWithTheToolsNumbers() throws IOException {
         AnswerContract a = chat.answer("Согтуу жолоодоод баригдсан. {x} Хэд вэ?");
 
         assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
+        // The model wrote neither: the service took them from the tools.
         assertThat(a.penalty().unitsMax()).isEqualTo(400);
         assertThat(a.penalty().licenceMonthsMax()).isEqualTo(12);
         assertThat(a.penalty().detentionDaysMax()).isEqualTo(30);
         assertThat(a.deadlines()).isNotEmpty();
+        assertThat(a.deadlines().get(0).id()).as("the deadline the option links").isEqualTo(a.options().get(0).deadlineId());
         assertThat(a.disclaimer()).isEqualTo(LawTools.DISCLAIMER_MN);
 
-        // Three model calls: search, penalty + deadlines, answer.
-        assertThat(requests).hasSize(3);
+        // Two model calls: article + penalty + deadlines, answer. The search
+        // was the service's, with the question, before the first.
+        assertThat(requests).hasSize(2);
         JsonNode first = requests.get(0);
-        String user = userText(first);
-        // User input with braces reaches the model verbatim: no template rendering.
-        assertThat(user).contains("{x}").contains("JSON");
-        assertThat(systemText(first)).endsWith("/no_think");
+        // User input with braces reaches the model verbatim: no template
+        // rendering. It is the question alone: the format, the same for every
+        // question, is in the system prompt, which the model server reads once.
+        assertThat(userText(first)).isEqualTo("Согтуу жолоодоод баригдсан. {x} Хэд вэ?");
+        // Then the service's search, as a call the model made: the question
+        // itself as the query, and what it returned.
+        JsonNode messages = first.get("messages");
+        assertThat(messages).extracting(m -> m.path("role").asText())
+                .containsExactly("system", "user", "assistant", "tool");
+        JsonNode searched = messages.get(2).get("tool_calls").get(0);
+        assertThat(searched.get("id").asText()).isEqualTo(ChatService.QUESTION_SEARCH);
+        assertThat(searched.get("function").get("name").asText()).isEqualTo("searchLaw");
+        assertThat(M.readTree(searched.get("function").get("arguments").asText()).get("query").asText())
+                .isEqualTo("Согтуу жолоодоод баригдсан. {x} Хэд вэ?");
+        assertThat(toolResult(first, ChatService.QUESTION_SEARCH)).isNotEmpty();
+        assertThat(systemText(first)).contains(ChatService.FORMAT).endsWith("/no_think");
+        // Every round starts with the same system prompt, whatever the question.
+        assertThat(requests).extracting(ChatFlowDbTest::systemText).containsOnly(systemText(first));
         // Every round carries the limit on how much the model may write.
         assertThat(requests).allSatisfy(r -> assertThat(r.path("max_tokens").asInt()).isEqualTo(3072));
         // ToolContext is injected by Spring AI, never offered to the model.
         assertThat(first.get("tools").toString())
                 .contains("calculatePenalty").doesNotContain("toolContext").doesNotContain("ToolContext");
+    }
+
+    @Test
+    void aHitIsCitedByThePartsItShowsAndACitationShowsThePartNamed() throws IOException {
+        AnswerContract a = chat.answer("Согтуу жолоодсон");
+
+        // What the model was handed: a hit that holds several parts is cited
+        // from its first number to the last one in the text it was shown.
+        JsonNode hits = hits(requests.get(1));
+        assertThat(hits).isNotEmpty();
+        int ranges = 0;
+        for (JsonNode h : hits) {
+            String id = h.get("chunkId").asText(), citation = h.get("citation").asText();
+            List<String> numbers = mn.police.assistant.retrieval.Chunk.numbersIn(h.get("text").asText());
+            if (!id.contains(":p") || !citation.contains("дахь хэсэг") || numbers.size() < 2) continue;
+            assertThat(citation).as(id).endsWith(id.substring(id.lastIndexOf(":p") + 2) + "–"
+                    + numbers.get(numbers.size() - 1) + " дахь хэсэг");
+            ranges++;
+        }
+        assertThat(ranges).as("hits holding several parts").isPositive();
+        // The stand-in named the last part of the hit it cites: its words are shown.
+        AnswerContract.Citation c = a.citations().get(0);
+        List<String> parts = mn.police.assistant.retrieval.Chunk.numbersIn(hits.get(0).get("text").asText());
+        assertThat(parts).isNotEmpty();
+        assertThat(c.part()).isEqualTo(parts.get(parts.size() - 1));
+        assertThat(c.quote()).startsWith(c.part() + ".");
+    }
+
+    @Test
+    void whenTheSearchWithTheQuestionFailsTheModelSearches() throws IOException {
+        // The embedding server down for the service's search, back for the model's.
+        when(embeddings.embedQuery(anyString()))
+                .thenThrow(new IllegalStateException("embedding server down"))
+                .thenReturn(toLiteral(unit()));
+        AnswerContract a = chat.answer("Согтуу жолоодсон");
+
+        assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
+        // The question alone, then the model's own search: three calls.
+        assertThat(requests).hasSize(3);
+        assertThat(requests.get(0).get("messages")).extracting(m -> m.path("role").asText())
+                .containsExactly("system", "user");
+        assertThat(toolResult(requests.get(1), "call_search")).isNotEmpty();
     }
 
     @Test
@@ -137,14 +202,15 @@ class ChatFlowDbTest {
     }
 
     @Test
-    void modelThatInflatesTheFineIsRefused() {
+    void aFineTheModelWritesInThePenaltyFieldIsNotWhatIsShown() {
+        // Not asked for it any more, a model may still write one.
         distort = a -> {
-            ((ObjectNode) a.get("penalty")).put("unitsMax", 500).put("mntMax", 500_000);
+            a.putObject("penalty").put("unitsMin", 500).put("unitsMax", 500).put("mntMax", 500_000);
             return a;
         };
         AnswerContract a = chat.answer("Согтуу жолоодсон");
-        assertThat(a.confidence()).isEqualTo(Confidence.INSUFFICIENT);
-        assertThat(a.penalty()).isNull();
+        assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
+        assertThat(a.penalty().unitsMax()).isEqualTo(400);
     }
 
     @Test
@@ -241,9 +307,13 @@ class ChatFlowDbTest {
                 .isNotEqualTo("127.0.0.1");
         assertThat(served.get("cited_ids").toString()).contains("zorchil:");
 
+        assertThat(served.get("refusal_reason")).isNull();
+
         assertThat(refused.get("refused")).isEqualTo(true);
         assertThat(refused.get("grounded")).isEqualTo(false);
         assertThat(refused.get("confidence")).isEqualTo("INSUFFICIENT");
+        // Why, as the validator put it: kept in the clear, for the admin site.
+        assertThat(refused.get("refusal_reason")).isEqualTo("citation to a chunk no tool returned: zorchil:14.8");
         assertThat(refused.get("client_hash")).as("no address outside a request").isNull();
     }
 
@@ -277,12 +347,14 @@ class ChatFlowDbTest {
     static ObjectNode reply(JsonNode req) throws IOException {
         long toolMessages = 0;
         for (JsonNode m : req.get("messages")) if ("tool".equals(m.path("role").asText())) toolMessages++;
+        // No search yet: the service's failed. The model searches itself.
         if (toolMessages == 0) {
             return toolCalls(call("call_search", "searchLaw",
                     "{\"query\":\"согтуурсан үедээ тээврийн хэрэгсэл жолоодсон\"}"));
         }
         if (toolMessages == 1) {
             return toolCalls(
+                    call("call_art", "getArticle", "{\"law\":\"zorchil\",\"article\":\"14.7\"}"),
                     call("call_pen", "calculatePenalty",
                             "{\"law\":\"zorchil\",\"article\":\"14.7\",\"subject\":\"individual\",\"part\":\"5\"}"),
                     call("call_dl", "getDeadlines", "{\"kind\":\"appeal\"}"));
@@ -291,10 +363,15 @@ class ChatFlowDbTest {
         return message(String.format(wrapper, M.writeValueAsString(answer)));
     }
 
-    /** What a model that copies correctly would write. */
+    /**
+     * What a model that copies correctly would write: no penalty or deadlines
+     * (ChatService.modelFormat), an option linked to the appeal window by id,
+     * and among its citations the article whose penalty it asked for: the
+     * service shows a penalty only for a provision the answer cites.
+     */
     static ObjectNode faithfulAnswer(JsonNode req) throws IOException {
-        JsonNode hits = toolResult(req, "call_search");
-        JsonNode penalty = toolResult(req, "call_pen");
+        JsonNode hits = hits(req);
+        JsonNode article = toolResult(req, "call_art");
         JsonNode deadlines = toolResult(req, "call_dl");
         String chunk = hits.get(0).get("chunkId").asText();
         JsonNode appeal = deadlines.get(0);
@@ -308,14 +385,20 @@ class ChatFlowDbTest {
         opt.put("costMn", "Ажлын " + appeal.get("value").asInt() + " өдрийн дотор");
         opt.put("deadlineId", appeal.get("id").asLong());
         opt.putArray("citationChunkIds").add(appeal.get("chunkId").asText());
-        a.set("penalty", penalty);
-        a.putArray("deadlines").add(appeal);
-        ObjectNode c = a.putArray("citations").addObject();
+        ArrayNode citations = a.putArray("citations");
+        ObjectNode c = citations.addObject();
         c.put("chunkId", chunk);
         c.put("lawId", "zorchil");
         c.put("article", "14.7");
+        // The last part or item in the hit's text: not the chunk's first.
+        List<String> parts = mn.police.assistant.retrieval.Chunk.numbersIn(hits.get(0).get("text").asText());
+        if (!parts.isEmpty()) c.put("part", parts.get(parts.size() - 1));
         c.put("quote", "…");
         c.put("whyRelevant", "…");
+        ObjectNode fined = citations.addObject();
+        fined.put("chunkId", article.get(0).get("chunkId").asText());
+        fined.put("part", "5");
+        fined.put("whyRelevant", "Согтуугаар жолоодсон тохиолдол.");
         a.put("confidence", "MEDIUM");
         a.putNull("escalation");
         a.put("disclaimer", "загвар өөрөө бичсэн текст");
@@ -323,10 +406,22 @@ class ChatFlowDbTest {
     }
 
     static JsonNode toolResult(JsonNode req, String callId) throws IOException {
+        JsonNode r = toolResultOrNull(req, callId);
+        if (r == null) throw new AssertionError("no tool result for " + callId);
+        return r;
+    }
+
+    static JsonNode toolResultOrNull(JsonNode req, String callId) throws IOException {
         for (JsonNode m : req.get("messages")) {
             if (callId.equals(m.path("tool_call_id").asText())) return M.readTree(m.get("content").asText());
         }
-        throw new AssertionError("no tool result for " + callId);
+        return null;
+    }
+
+    /** The search results: the service's, with the question, or the model's own when that failed. */
+    static JsonNode hits(JsonNode req) throws IOException {
+        JsonNode r = toolResultOrNull(req, ChatService.QUESTION_SEARCH);
+        return r != null ? r : toolResult(req, "call_search");
     }
 
     static ObjectNode call(String id, String name, String args) {

@@ -91,7 +91,9 @@ logged questions before trusting recall@10.
 ## Part 2 — Running the stack
 
 ```bash
-export DB_PASSWORD=change-me      # optional; defaults to 'traffic'
+# Required: the owner login's password, read once, when pgdata is created.
+# In .env next to docker-compose.yml, so every compose command has it:
+echo "DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=')" >> .env
 docker compose up -d db redis tei
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 002_deadlines.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 003_review.sql
@@ -101,15 +103,25 @@ docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 006_review_histo
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 007_app_role.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 008_admin.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 009_second_factor.sql
-psql postgresql://traffic:traffic@localhost:5432/traffic -c '\dt'   # sanity
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 010_refusal_reason.sql
+docker exec police_chatbot-db-1 psql -U traffic -d traffic -c '\dt'   # sanity
 
 python embed_load.py --corpus corpus.jsonl     # refuses to run without 004
 ```
 
-`init.sql` runs only when the `pgdata` volume is created; 002–009 are
+There is no default password: without `DB_PASSWORD` every `docker compose`
+command stops and says so. Until 2026-12-24 it defaulted to `traffic`, so a
+database created before then has that password, whatever `.env` says now:
+put `DB_PASSWORD=traffic` in `.env` to keep using it, or change it with
+`ALTER ROLE traffic PASSWORD '…'` in psql and then in `.env`. `embed_load.py`
+logs in with `PG_DSN`, or else as `traffic` on this host with `DB_PASSWORD`;
+the `*DbTest` classes take `IT_DB_PASSWORD`.
+
+`init.sql` runs only when the `pgdata` volume is created; 002–010 are
 applied by hand after it, in that order. Re-running 007 resets the backend
-role's grants to 007's list: re-run 008 and 009 after it. After a schema change:
-`docker compose down -v && docker compose up -d db`, then re-apply 002–009.
+role's grants to 007's list: re-run 008, 009 and 010 after it (008 resets
+those on `qa_log`: re-run 010 after it). After a schema change:
+`docker compose down -v && docker compose up -d db`, then re-apply 002–010.
 `down -v` also deletes `review_event`, the review history, `account_event`,
 `pii_access`, the question log and every second factor (`staff_totp`):
 export them first once they matter.
@@ -158,7 +170,10 @@ account also signs in with a code from an authenticator app (009): see
 Each answered question is stored in `qa_log`, the question and the answer
 encrypted with AES-256-GCM under a key that exists only in the backend's
 environment. In the clear: when, which chunks were retrieved and cited, the
-model, grounded or refused, the confidence, the time taken. The client
+model, grounded or refused, the confidence, the time taken, and for a
+refusal the check the answer failed (010: `refusal_reason`, the validator's
+own words, which hold rule names, chunk ids and figures, never the question;
+the admin site shows it in Mongolian under Татгалзсан шалтгаан). The client
 address is kept only as a keyed hash. Questions are deleted after
 `config.qa_log_retention_days` (365), daily at 03:30.
 
@@ -304,7 +319,10 @@ cd web-citizen && npm install && npm run dev
 
 The page posts to `/api/chat/stream` and shows the backend's progress steps
 while it waits; nothing of the answer appears before the one validated
-`answer` event. Each question is answered on its own (the backend keeps no
+`answer` event. A question waiting for the model behind others
+(`app.llm.max-concurrent`, set to 1 by the profile "cpu") is shown its place
+as one line that counts down («Дараалалд хүлээж байна: таны өмнө 2 асуулт
+байна»). Each question is answered on its own (the backend keeps no
 conversation), one at a time, and waiting can be stopped. The thread lives in
 memory only: the browser stores the day/night choice and nothing else, sets no
 cookie, and sends no `Referer` to legalinfo.mn. A refusal (`INSUFFICIENT`, or
@@ -359,9 +377,10 @@ On a Docker VM that cannot hold TEI, `tei_standin.py` serves the same
 compares its vectors with the stored ones before anything is written:
 
 ```bash
+set -a; . ./.env; set +a     # DB_PASSWORD
 MSYS_NO_PATHCONV=1 docker run --rm --memory 3600m --network police_chatbot_default \
   -v "D:\\workspaceLocal\\police_chatbot:/work:ro" -v police_chatbot_hfcache:/data:ro -w /work \
-  -e PG_DSN=postgresql://traffic:traffic@db:5432/traffic -e EMBEDDING_BASE_URL=http://127.0.0.1:8090 \
+  -e PG_DSN="postgresql://traffic:$DB_PASSWORD@db:5432/traffic" -e EMBEDDING_BASE_URL=http://127.0.0.1:8090 \
   python:3.12-slim sh -c "pip install -q onnxruntime 'tokenizers<1' numpy requests 'psycopg[binary]' \
     && (python tei_standin.py serve /data/models--BAAI--bge-m3/snapshots/<rev> &) && sleep 60 \
     && python tei_standin.py check corpus.jsonl \
@@ -517,6 +536,49 @@ it is often wrong (above).
 So: use `llm-cpu` to see the chain work and to build against real waits.
 Judge answers with `GenerationProbeTest#probe` on the GPU.
 
+### A model on a small graphics card
+
+A development PC with a small NVIDIA card (here a GeForce GTX 1650, 4 GB)
+can run the same Qwen3-4B much faster than `llm-cpu`, but not from Docker:
+Docker Desktop's VM on this kind of PC does not reach the card. Ollama for
+Windows runs on Windows itself, puts as many of the model's layers on the
+card as fit and the rest on the CPU, and serves the same OpenAI-style API on
+127.0.0.1 only.
+
+```powershell
+winget install Ollama.Ollama          # signed installer; Ollama 0.40.25 here
+# User environment, before Ollama starts. NO_CLOUD keeps every question on
+# this PC (decision 1): Ollama can otherwise offer hosted models.
+setx OLLAMA_FLASH_ATTENTION 1; setx OLLAMA_KV_CACHE_TYPE q8_0; setx OLLAMA_NUM_PARALLEL 1
+setx OLLAMA_KEEP_ALIVE 30m; setx OLLAMA_NO_CLOUD 1
+ollama pull qwen3:4b-q4_K_M           # the hf.co/Qwen GGUF failed: "no Location header in response"
+ollama create traffic-qwen3-4b -f ollama/Modelfile   # adds a 12,288-token context
+```
+
+```bash
+SPRING_PROFILES_ACTIVE=local,cpu,ollama java -jar backend/target/traffic-assistant-0.1.0.jar
+```
+
+The profile "ollama" (`application-ollama.yml`) comes after "cpu" and keeps
+its smaller search results and sampling; it points the backend at Ollama,
+names the model, turns thinking off with `reasoning_effort: none` (Ollama's
+template ignores Qwen3's `/no_think`; `think: false` did not stop it either)
+and allows an answer 1,536 tokens.
+
+**Measured, 2026-12-24.** Ollama found 3.2 GB of the card free beside the
+desktop and put 58% of the model on it, 42% on the CPU. The model writes
+about 13 tokens a second (1.1–2.8 on the CPU) and reads a 6,000-token prompt
+in 20–30 seconds. A question took 94–171 seconds end to end, against 10–15
+minutes on `llm-cpu`.
+
+Faster is not better here. On Ollama, after a search, the 4B wrote its answer
+at once in 20 of 20 samples (two questions) and never called
+`calculatePenalty` or `getDeadlines`; the same requests on llama.cpp called a
+tool 96–99% of the time. Why is not known (the two servers' chat templates
+differ). So answers on this profile rarely carry a computed fine or an appeal
+window, and the 4B's answers are often wrong (items 32 and 33). Use it for speed of
+iteration on the chain, not to judge answers.
+
 ---
 
 ## Layout
@@ -531,6 +593,7 @@ init.sql                  pgvector + pg_trgm schema, penalties, config, audit lo
 007_app_role.sql          migration: traffic_app, the backend's login (reads + review decisions)
 008_admin.sql             migration: super-admin, account_event, encrypted qa_log, pii_access, reveal_question()
 009_second_factor.sql     migration: staff_totp, the staff's second sign-in factor, and who may set or reset it
+010_refusal_reason.sql    migration: qa_log.refusal_reason, which check a refused answer failed
 docker-compose.yml        db, redis, tei, reranker (profile), llm (profile, GPU),
                           llm-cpu (profile, no GPU), backend (profile)
 
@@ -563,6 +626,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     chat/AnswerValidator      answer checked against the ledger; failures refuse
     chat/NumberWords          figures the model wrote out in words, for that check
     chat/ScriptGuard          prose that is not Mongolian (Russian, English, another script)
+    chat/ModelGate            questions take turns at the model (app.llm.max-concurrent), told their place
     chat/AnswerContract       the JSON shape the model must return
     retrieval/HybridRetriever dense + trigram, RRF, exact article lookup
     retrieval/EmbeddingClient TEI /embed client
@@ -586,7 +650,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     */*Repository             every SQL statement, one class per package
   src/main/resources/application.yml       app.review.gate / app.branding.official switches
   src/main/resources/application-local.yml port 8088, plain-http cookie, API docs on
-  src/main/resources/application-cpu.yml   against llm-cpu: Qwen3-4B, less law text per tool call, answers capped
+  src/main/resources/application-cpu.yml   against llm-cpu: Qwen3-4B, less law text per tool call, answers capped, one question at a time
 
 api/openapi.json          the API as the sites see it; written by OpenApiSpecTest
 web-admin/                admin site (React + TypeScript + Vite + Tailwind):
@@ -861,14 +925,25 @@ the estimate is the law's own number times the statutory unit, not a model's
 reading of number-words.
 
 This is enforced, not requested. Every tool call during a request is recorded
-in a `ToolLedger`; `AnswerValidator` refuses the answer if its penalty or a
-deadline differs from what a tool returned, if it cites a chunk no tool
+in a `ToolLedger`. The penalty and the deadlines an answer shows are not the
+model's: the service takes them from the ledger and ignores whatever the
+model wrote there. They stay in the schema it is shown only as a cue, cut to
+a penalty's two unit counts and a deadline's id, and optional: left out
+altogether, they took away the model's reason to look things up first (item
+30). The penalty is the `calculatePenalty` result for a provision the
+answer cites (same law and article; of several, the one asked for last), and
+none when no cited provision has one: a range under an answer that does not
+cite its article would have nothing to be read against. The deadlines are
+those the options link by id, then, of each `getDeadlines` call none of whose
+results is linked, the first, its shortest window (not for the kind "other",
+which holds everything without a kind of its own). `AnswerValidator` refuses
+the answer if it cites a chunk no tool returned, links a deadline no tool
 returned, or if the prose mentions a ₮ / нэгж amount or a day/month/year
 duration that no tool returned, in digits ("400 нэгж") or written out as the
-law writes it ("дөрвөн зуун нэгж"). On success the penalty and deadlines served
-are the ledger's own objects, so a figure the model retyped never reaches the
-citizen. A prompt rule ("copy the tool's values") makes refusals rarer; the
-validator is what makes them safe.
+law writes it ("дөрвөн зуун нэгж"). Asked to copy the tools' values, the 4B
+wrote penalty blocks of zeros and "deadlines" of 50,000 төгрөг, and was
+refused for them; the schema required every field of both, so it had to
+write something even with nothing to copy.
 
 A citation is held to the same standard, because the site shows it as the
 law. Its law and article are taken from the chunk id, not from what the model
@@ -881,7 +956,21 @@ what it wrote, and every token is time (minutes of it on a CPU). Should a
 model still write a quote, it is kept only when it is found word for word in
 that text (whitespace and surrounding quotation marks aside; `…` may join
 pieces, in the order they occur). `whyRelevant` is the model's prose and is
-figure-checked like the rest.
+figure-checked like the rest, as served: dropped when it is the cited text
+copied out (the quote shows that already), cut at about 160 characters
+otherwise. The schema asks for one short sentence there, at most 120.
+
+A long article is loaded in pieces (14.7, 62 parts, in nine), and a piece
+holds several parts: 14.7:p1 holds parts 1 to 6. A hit is cited to the model
+from its first number to the last one in the text it is shown ("14.7 дугаар
+зүйлийн 1–6 дахь хэсэг", `Chunk.citationOf`); cited by its first part alone,
+it told the model that an offence of part 6 was part 1, and the model asked
+`calculatePenalty` for part 1's fine (400 units against 25). In an answer
+the model may name the part it means (`part`: "5", or the item "5.3"). It is
+kept only when a line of the returned text opens with that number
+(`AnswerValidator.partIn`); then the quote is the opening of that part, not
+of the piece, and the citizen site labels the citation "14.7.5". A part the
+text does not have is dropped, never shown.
 
 **The system prompt is in Mongolian.** Prompting in English and expecting
 Mongolian output is the biggest driver of code-switching, which is a documented
@@ -1360,16 +1449,123 @@ the penalty parser.
     (the quote: the model's only when verbatim, else the opening without
     its heading line).
 
+## Changes — 2026-12-24
+
+26. **The format instructions were read again with every question.** They
+    followed the question in the user message, and a model server keeps
+    only the start of the last prompt it read: about 550 tokens of them,
+    some 25 seconds on the CPU, every time. They are now in the system
+    prompt, after the rules and before `/no_think`, which is the same for
+    every question, so the server reads them once ("Generation on a CPU").
+    Checked: `ChatPromptTest` (where the format sits in the system prompt),
+    `ChatFlowDbTest` (the user message is the question alone, verbatim with
+    its braces; every round carries the same system prompt).
+27. **A piece of a long article was cited by its first part.** 14.7:p1
+    holds parts 1 to 6 and was shown to the model as "1 дахь хэсэг", which
+    invites `calculatePenalty` for the wrong part. A hit is now cited from
+    its first number to the last in the text shown ("1–6 дахь хэсэг"; 456
+    of the corpus's 512 pieces), the `part` description of
+    `calculatePenalty` says to take the number that opens the offence's
+    line, and an answer's citation may name its part, which is kept, and
+    quoted from, only when the text has it (see "Fine amounts never come
+    from the model"). The API's `Citation` has `part`; the citizen site
+    labels it "14.7.5". Checked: `HybridRetrieverTest` (ranges, a piece
+    that starts or ends at an item, a part inserted by amendment, a cut
+    text), `AnswerValidatorTest` (a part named three ways, an item, a part
+    the text lacks), `ChatFlowDbTest` (the hits the model is handed, from
+    the loaded corpus; the part named and its words shown), the citizen
+    site's label test.
+28. **The owner login defaulted to the password `traffic`.** Every install
+    that did not set `DB_PASSWORD` shared it. Compose now refuses to start
+    without it ("Running the stack"), and `embed_load.py` builds its
+    connection from it when `PG_DSN` is not given. A database created
+    before keeps its password: `DB_PASSWORD=traffic` in `.env` keeps using
+    it.
+29. **On one CPU slot, two questions slowed each other and the second
+    waited unseen.** `ModelGate` lets `app.llm.max-concurrent` questions at
+    the model (1 under the profile "cpu"; 0, no limit, by default), in
+    order. A question keeps the model for all its rounds, so another's
+    rounds never push its prompt out of the server's cache, and one that
+    waits is told how many are ahead; a reader who leaves gives up the
+    place. Checked: `ModelGateTest` (order, the count told and counted
+    down, a place given up, a turn closed twice), the citizen site (the
+    count replaces itself on one line).
+30. **The model copied the fine and the deadlines into its answer.** It
+    wrote `calculatePenalty`'s and `getDeadlines`' results out again in
+    `penalty` and `deadlines`, some 300 tokens a question, and a 4B often
+    got a digit or a field wrong, which refused the answer. It now writes
+    neither: the service shows the last `calculatePenalty` result for a
+    provision the answer cites, and the deadlines its options link by
+    `deadlineId`, then each `getDeadlines` call's shortest (see "Fine
+    amounts never come from the model"). The format still lists a small,
+    optional `penalty` {unitsMin, unitsMax} and `deadlines` [{id}]: with
+    them gone, the chance that the 4B's first turn was a search fell from
+    0.99 to 0.38–0.43 (the first token's probability, on Ollama); with the
+    small shape it is 0.93–0.98. The summary comes first, and `whyRelevant`
+    is short: 120 characters asked, cut at 160 when shown, dropped when it
+    copies the provision. Its description is gone, because the 4B wrote the
+    description itself into every citation. Checked: `AnswerValidatorTest` (the model's fine and
+    deadlines ignored; a fine only for a cited provision; linked deadlines,
+    then each call's shortest; `whyRelevant` cut and dropped),
+    `ChatPromptTest` (field order, what is required, the small shapes),
+    `ChatFlowDbTest` (a fine written in `penalty` is not shown).
+31. **Why an answer was refused was not kept.** `qa_log` said only that it
+    was. `010_refusal_reason.sql` adds `refusal_reason`, the validator's
+    reason in the clear, cut at 300 characters (it names chunk ids and
+    figures, never the question's words), and the admin site's question log
+    shows it in Mongolian with the detail beside it ("Question log").
+    Checked: `AdminDbTest` (kept and listed), `ChatFlowDbTest` (null when
+    served, the reason when refused), the admin site's tests.
+32. **The first search was the model's, and it often lost the question.**
+    Asked which vehicles a B licence covers, the 4B searched "… тээврийн
+    осол" (a traffic accident, in no word of the question) and got the
+    rules for an accident. Another time it wrote the search out as its
+    answer. The service now searches with the question as typed before the
+    model's first turn, and hands the model the hits as if it had searched
+    (`ChatService.conversation`). The model may search again, in the law's
+    own terms. When that search fails, the model searches as before. It
+    saves a round: 15–25 seconds of writing a query on the GPU. Measured on
+    Ollama, 2026-12-24, four questions:
+    - The licence question in Cyrillic found Дүрэм 2.1, 2.3 and 2.4 first.
+    - In Latin letters it found the definitions in 1.2, not 2.1.
+    - The drunk-driving question found zamiin_ab 27 and eruugiin 16.2, not
+      zorchil 14.7.
+    - No question got a second tool call after the search.
+    - Each answer took 168–218 seconds, at 7–10 tokens a second.
+    - Three of the four were refused: two for a deadline id no tool
+      returned, one cut at the token limit.
+
+    Checked: `ChatFlowDbTest`. The first request carries the question, then
+    the search as a call with the question as its query, and its hits. A
+    failed search leaves the question alone, and the model searches.
+33. **A question of fact got steps and options.** Asked what a B licence
+    allows, a model wrote what to do next, and nothing it wrote was the
+    answer. The system prompt now names two kinds of question. A question of
+    fact is answered in `situationSummary`, in one or two sentences from the
+    provision cited, and `immediateSteps` and `options` stay empty. A
+    situation gets what to do, the options and the time limits, as before.
+    Its examples are not questions this README measures. Checked:
+    `ChatPromptTest`. On the 4B on Ollama it did not take. Asked the
+    licence question in Cyrillic, it wrote the question back as the
+    summary, and it listed every category from A to M as an option, as if
+    a B licence allowed each. The validator served that answer, because
+    every option cites 2.1, which holds those words.
+34. **Generation could only run on the CPU.** The profile "ollama" runs
+    the same 4B on a small graphics card through Ollama for Windows ("A
+    model on a small graphics card"). It is several times faster, but on
+    Ollama the model rarely calls the tools after a search.
+
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
-hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens), and
-cites a sub-chunk by its first part; the format instructions come after the
-question, so the model server's cache cannot keep them from one question to
-the next, and they are read again each time; the owner login still defaults to the password
-`traffic` (set `DB_PASSWORD`); containers started from an older compose file
-keep their old port bindings until recreated; the citizen site's help and
-privacy wording is a draft; with the review gate on (the default) and no row
-signed off, Торгууль shows the law's text and no amount, and the chat answers
-no fine.
+hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
+containers started from an older compose file keep their old port bindings
+until recreated; the citizen site's help and privacy wording is a draft;
+with the review gate on (the default) and no row signed off, Торгууль shows
+the law's text and no amount, and the chat answers no fine; under
+`max-concurrent` there is no limit on how many may wait. The validator
+checks where an answer's words and figures come from, not whether they
+answer the question: a wrong reading of a cited provision is served (item
+33). The question as typed in Latin letters does not find what the same
+question in Cyrillic finds (item 32).
 
 ## Version notes
 

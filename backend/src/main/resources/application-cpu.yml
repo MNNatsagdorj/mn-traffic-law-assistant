@@ -31,3 +31,9 @@ app:
     search-hits: 5
     hit-chars: 700
     article-chars: 3000
+  # llama.cpp here has one slot (--parallel 1). Two questions at once push
+  # each other's prompt out of its cache, and each then reads its whole
+  # prompt again, minutes on this CPU: one at a time is faster for both, and
+  # the one waiting is told its place (ModelGate).
+  llm:
+    max-concurrent: 1

@@ -18,9 +18,9 @@ import java.util.Objects;
  * Appends one qa_log row per answered question (008_admin.sql). The question
  * and the answer are encrypted ({@link PiiCipher}); the client address is
  * kept only as a keyed hash. What stays readable holds no personal data:
- * which chunks were retrieved and cited, the model, grounded or refused, the
- * confidence, the time taken. A row that cannot be written is logged and
- * dropped: the citizen still gets the answer.
+ * which chunks were retrieved and cited, the model, grounded or refused and
+ * why (010_refusal_reason.sql), the confidence, the time taken. A row that
+ * cannot be written is logged and dropped: the citizen still gets the answer.
  */
 @Component
 public class QaLogWriter {
@@ -43,13 +43,18 @@ public class QaLogWriter {
         this.model = model;
     }
 
+    /** Characters of a refusal reason kept: the validator's are far shorter. */
+    static final int REASON_CHARS = 300;
+
     /**
-     * @param retrieved the chunk ids the tools returned during the request
-     * @param refused   the model's answer failed validation and was replaced by a refusal
-     * @param client    the client address, or null
+     * @param retrieved     the chunk ids the tools returned during the request
+     * @param refusalReason why the model's answer failed validation and was replaced
+     *                      by a refusal (AnswerValidator: rule names, chunk ids and
+     *                      figures, never the question), or null when it was served
+     * @param client        the client address, or null
      */
     public void record(String question, AnswerContract answer, Collection<String> retrieved,
-                       boolean refused, long latencyMs, String client) {
+                       String refusalReason, long latencyMs, String client) {
         PiiCipher cipher = keys.current().orElse(null);
         if (cipher == null) return;
         try {
@@ -61,13 +66,15 @@ public class QaLogWriter {
                     cited,
                     model,
                     answer.isGrounded(),
-                    refused,
+                    refusalReason != null,
                     (int) Math.min(latencyMs, Integer.MAX_VALUE),
                     cipher.encrypt(question, QUESTION),
                     cipher.encrypt(json.writeValueAsString(answer), ANSWER),
                     cipher.keyId(),
                     cipher.clientHash(client),
-                    answer.confidence() == null ? null : answer.confidence().name()));
+                    answer.confidence() == null ? null : answer.confidence().name(),
+                    refusalReason == null || refusalReason.length() <= REASON_CHARS
+                            ? refusalReason : refusalReason.substring(0, REASON_CHARS)));
         } catch (Exception e) {
             // Never the question: the exception names the statement, not its values.
             log.warn("question not logged: {}", e.getClass().getSimpleName());

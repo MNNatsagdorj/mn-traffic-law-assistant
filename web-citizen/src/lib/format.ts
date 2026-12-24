@@ -135,24 +135,31 @@ export function lawTitle(law: Law | undefined): string | null {
 }
 
 /**
- * "Зөрчлийн тухай хууль · 14.7". The ordinal word after the number ("дугаар
- * / дүгээр зүйл") follows vowel harmony, so it is left out rather than
- * guessed.
+ * "Зөрчлийн тухай хууль · 14.7", or "· 14.7.5" when the answer names the part
+ * (the service keeps a part only when the cited text has it). The ordinal
+ * word after the number ("дугаар / дүгээр зүйл") follows vowel harmony, so it
+ * is left out rather than guessed.
  */
 export function citationLabel(c: Citation, laws: Map<string, Law>): string {
   const title = lawTitle(c.lawId ? laws.get(c.lawId) : undefined) ?? 'Хуулийн заалт';
-  return c.article ? `${title} · ${c.article}` : title;
+  if (!c.article) return title;
+  return c.part ? `${title} · ${c.article}.${c.part}` : `${title} · ${c.article}`;
 }
 
 /**
  * The same label from a chunk id alone ("zorchil:14.7:p5"), for a deadline or
- * an option that names its provision by id.
+ * an option that names its provision by id. Given the answer's citations, an
+ * id the answer cites is labelled as that citation is, with its part, so an
+ * option's basis reads as the source list below it does.
  */
-export function chunkLabel(chunkId: string | null | undefined, laws: Map<string, Law>): string | null {
+export function chunkLabel(chunkId: string | null | undefined, laws: Map<string, Law>,
+                           cited: Citation[] = []): string | null {
   if (!chunkId) return null;
+  const citation = cited.find(c => c.chunkId === chunkId);
+  if (citation) return citationLabel(citation, laws);
   const [lawId, article] = chunkId.split(':');
   if (!lawId) return null;
-  return citationLabel({ chunkId, lawId, article: article ?? null, quote: null, whyRelevant: null }, laws);
+  return citationLabel({ chunkId, lawId, article: article ?? null, part: null, quote: null, whyRelevant: null }, laws);
 }
 
 /** Only http(s) links from the data become links. */

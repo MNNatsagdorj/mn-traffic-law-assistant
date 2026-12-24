@@ -37,10 +37,10 @@ export const ANSWER: Answer = {
       consequenceMn: null, chunkId: null },
   ],
   citations: [
-    { chunkId: 'zorchil:14.7:p7', lawId: 'zorchil', article: '14.7',
+    { chunkId: 'zorchil:14.7:p7', lawId: 'zorchil', article: '14.7', part: '9',
       quote: 'согтуурсан үедээ жолоодсон бол хүнийг дөрвөн зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр торгож',
       whyRelevant: 'Согтуугаар жолоодсон тохиолдолд хамаарна.' },
-    { chunkId: 'zorchil_shalgan:1.12:p2', lawId: 'zorchil_shalgan', article: '1.12', quote: null,
+    { chunkId: 'zorchil_shalgan:1.12:p2', lawId: 'zorchil_shalgan', article: '1.12', part: null, quote: null,
       whyRelevant: 'Гомдол гаргах хугацааг заасан.' },
   ],
   confidence: 'HIGH',

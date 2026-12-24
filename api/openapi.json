@@ -1590,6 +1590,9 @@
           "lawId" : {
             "type" : [ "string", "null" ]
           },
+          "part" : {
+            "type" : [ "string", "null" ]
+          },
           "quote" : {
             "type" : [ "string", "null" ]
           },
@@ -1597,7 +1600,7 @@
             "type" : [ "string", "null" ]
           }
         },
-        "required" : [ "article", "chunkId", "lawId", "quote", "whyRelevant" ]
+        "required" : [ "article", "chunkId", "lawId", "part", "quote", "whyRelevant" ]
       },
       "Clause" : {
         "type" : "object",
@@ -2034,6 +2037,9 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "refusalReason" : {
+            "type" : [ "string", "null" ]
+          },
           "refused" : {
             "type" : "boolean"
           },
@@ -2044,7 +2050,7 @@
             }
           }
         },
-        "required" : [ "askedAt", "citedIds", "confidence", "feedback", "grounded", "id", "keyId", "latencyMs", "model", "reads", "refused", "retrievedIds" ]
+        "required" : [ "askedAt", "citedIds", "confidence", "feedback", "grounded", "id", "keyId", "latencyMs", "model", "reads", "refusalReason", "refused", "retrievedIds" ]
       },
       "QueueRow" : {
         "type" : "object",

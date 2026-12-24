@@ -60,9 +60,9 @@ class ChatStreamTest {
     void everyStepIsSentWhileTheAnswerIsStillBeingWritten() throws Exception {
         CountDownLatch modelDone = new CountDownLatch(1);
         read(ChatService.stream(progress -> {
-            progress.accept(Step.SEARCH);
-            progress.accept(Step.PENALTY);
-            progress.accept(Step.DEADLINES);
+            progress.accept(Step.SEARCH.mn);
+            progress.accept(Step.PENALTY.mn);
+            progress.accept(Step.DEADLINES.mn);
             await(modelDone);
             return ANSWER;
         }));
@@ -82,7 +82,7 @@ class ChatStreamTest {
     void aModelThatGoesAwayEndsTheStreamWithItsError() throws Exception {
         var gone = new ChatService.ModelUnavailableException(new RuntimeException("connection refused"));
         read(ChatService.stream(progress -> {
-            progress.accept(Step.SEARCH);
+            progress.accept(Step.SEARCH.mn);
             throw gone;
         }));
         assertThat(next()).isEqualTo(ChatEvent.progress(Step.SEARCH.mn));

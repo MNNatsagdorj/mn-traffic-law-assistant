@@ -21,13 +21,15 @@ import java.util.Optional;
 public class QaLogRepository {
 
     /**
-     * @param reads      how many times the question was opened
-     * @param confidence HIGH, MEDIUM, LOW or INSUFFICIENT
-     * @param feedback   -1, +1, or null
+     * @param reads         how many times the question was opened
+     * @param confidence    HIGH, MEDIUM, LOW or INSUFFICIENT
+     * @param feedback      -1, +1, or null
+     * @param refusalReason why the model's answer was refused (010_refusal_reason.sql); null when served
      */
     public record QuestionRow(long id, OffsetDateTime askedAt, String model, Boolean grounded, boolean refused,
                               String confidence, Integer latencyMs, List<String> retrievedIds,
-                              List<String> citedIds, Integer feedback, String keyId, long reads) {}
+                              List<String> citedIds, Integer feedback, String keyId, long reads,
+                              String refusalReason) {}
 
     public record Access(long id, OffsetDateTime at, String actor, String actorName, long qaLogId, String reason) {}
 
@@ -37,7 +39,7 @@ public class QaLogRepository {
     /** What one answered question leaves: the clear columns, and the encrypted ones. */
     public record NewRow(String[] retrievedIds, String[] citedIds, String model, boolean grounded, boolean refused,
                          int latencyMs, byte[] questionEnc, byte[] answerEnc, String keyId, String clientHash,
-                         String confidence) {}
+                         String confidence, String refusalReason) {}
 
     private final JdbcClient jdbc;
 
@@ -48,15 +50,18 @@ public class QaLogRepository {
     public void insert(NewRow r) {
         jdbc.sql("""
                         INSERT INTO qa_log (retrieved_ids, cited_ids, model, grounded, refused, latency_ms,
-                                            question_enc, answer_enc, key_id, client_hash, confidence)
+                                            question_enc, answer_enc, key_id, client_hash, confidence,
+                                            refusal_reason)
                         VALUES (:retrievedIds, :citedIds, :model, :grounded, :refused, :latencyMs,
-                                :questionEnc, :answerEnc, :keyId, :clientHash, :confidence)
+                                :questionEnc, :answerEnc, :keyId, :clientHash, :confidence,
+                                :refusalReason)
                         """)
                 .param("retrievedIds", r.retrievedIds()).param("citedIds", r.citedIds())
                 .param("model", r.model()).param("grounded", r.grounded()).param("refused", r.refused())
                 .param("latencyMs", r.latencyMs()).param("questionEnc", r.questionEnc())
                 .param("answerEnc", r.answerEnc()).param("keyId", r.keyId())
                 .param("clientHash", r.clientHash()).param("confidence", r.confidence())
+                .param("refusalReason", r.refusalReason())
                 .update();
     }
 
@@ -64,7 +69,7 @@ public class QaLogRepository {
     public List<QuestionRow> list(Long before, boolean ungroundedOnly, int limit) {
         return jdbc.sql("""
                         SELECT q.id, q.asked_at, q.model, q.grounded, q.refused, q.confidence, q.latency_ms,
-                               q.retrieved_ids, q.cited_ids, q.feedback, q.key_id,
+                               q.retrieved_ids, q.cited_ids, q.feedback, q.key_id, q.refusal_reason,
                                (SELECT count(*) FROM pii_access a WHERE a.qa_log_id = q.id) AS reads
                         FROM qa_log q
                         WHERE (CAST(:before AS bigint) IS NULL OR q.id < :before)
@@ -77,7 +82,7 @@ public class QaLogRepository {
                         rs.getString("confidence"), (Integer) rs.getObject("latency_ms"),
                         strings(rs, "retrieved_ids"), strings(rs, "cited_ids"),
                         rs.getObject("feedback") == null ? null : rs.getInt("feedback"),
-                        rs.getString("key_id"), rs.getLong("reads")))
+                        rs.getString("key_id"), rs.getLong("reads"), rs.getString("refusal_reason")))
                 .list();
     }
 

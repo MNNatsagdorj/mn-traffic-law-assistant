@@ -14,10 +14,14 @@
 services:
   db:
     image: pgvector/pgvector:pg16
+    # DB_PASSWORD: the owner login's password, required (put it in .env next
+    # to this file). With a default every install would share one known
+    # password. Postgres reads it only when pgdata is created: changing it
+    # later changes nothing; use ALTER ROLE traffic PASSWORD in psql.
     environment:
       POSTGRES_DB: traffic
       POSTGRES_USER: traffic
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-traffic}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD, the owner login's password (README, Running the stack)}
     # Loopback only: the backend reaches db over the compose network, and
     # migrations, embed_load.py and the *DbTest classes run on this host. A
     # bare "5432:5432" listens on every interface, and Docker's published

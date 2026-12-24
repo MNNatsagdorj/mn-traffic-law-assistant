@@ -76,13 +76,52 @@ describe('the rules', () => {
     await waitFor(() => expect(screen.getByText('Тохирох заалт олдсонгүй.')).toBeInTheDocument());
   });
 
-  it('shows one chapter when one is chosen', async () => {
+  it('shows one chapter when one is chosen, from a list in the page, by its number and name', async () => {
     const user = userEvent.setup();
     open('/rules');
     await screen.findAllByTestId('clause');
-    await user.selectOptions(screen.getByLabelText('Бүлэг'), 'Арван хоёр. Тээврийн хэрэгслийн хурд');
+    const filter = screen.getByRole('button', { name: 'Бүлэг Бүх бүлэг' });
+    expect(filter).toHaveAttribute('aria-expanded', 'false');
+    await user.click(filter);
+    expect(filter).toHaveAttribute('aria-expanded', 'true');
+    const list = screen.getByRole('listbox', { name: 'Бүлэг' });
+    expect(within(list).getAllByRole('option').map(o => o.textContent))
+      .toEqual(['Бүх бүлэг', '1Нийтлэг үндэслэл', '12Тээврийн хэрэгслийн хурд']);
+    expect(within(list).getByRole('option', { name: 'Бүх бүлэг' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(within(list).getByRole('option', { name: /Тээврийн хэрэгслийн хурд/ }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(filter).toHaveFocus();
+    expect(filter).toHaveAccessibleName('Бүлэг 12 Тээврийн хэрэгслийн хурд');
     expect(screen.getAllByTestId('clause')).toHaveLength(1);
     expect(screen.getByTestId('clause')).toHaveTextContent('12.1');
+  });
+
+  it('chooses a chapter from the keyboard, and closes the list on Escape or a tap outside it', async () => {
+    const user = userEvent.setup();
+    open('/rules');
+    await screen.findAllByTestId('clause');
+    const filter = screen.getByRole('button', { name: 'Бүлэг Бүх бүлэг' });
+    filter.focus();
+    await user.keyboard('{ArrowDown}');
+    const list = screen.getByRole('listbox');
+    expect(list).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(list.getAttribute('aria-activedescendant')).toBe(within(list).getAllByRole('option')[1].id);
+    await user.keyboard('{Enter}');
+    expect(filter).toHaveAccessibleName('Бүлэг 1 Нийтлэг үндэслэл');
+    expect(screen.getAllByTestId('clause')).toHaveLength(2);
+
+    await user.click(filter);
+    await user.keyboard('{End}{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(filter).toHaveFocus();
+    expect(screen.getAllByTestId('clause')).toHaveLength(2);
+
+    await user.click(filter);
+    await user.click(screen.getByRole('heading', { name: 'Замын хөдөлгөөний дүрэм' }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('clause')).toHaveLength(2);
   });
 
   it('says so when the rules could not be read, and reads them again on request', async () => {
@@ -136,6 +175,15 @@ describe('the fines', () => {
     await user.type(screen.getByLabelText('Торгуулиас хайх'), 'согтууруулах');
     await waitFor(() => expect(screen.getAllByTestId('fine')).toHaveLength(1));
     expect(screen.getByTestId('fine')).toHaveTextContent('14.7.3');
+  });
+
+  it('lists each article in the filter by its number and its title without the number', async () => {
+    const user = userEvent.setup();
+    open('/fines');
+    await screen.findAllByTestId('fine');
+    await user.click(screen.getByRole('button', { name: 'Зүйл Бүх зүйл' }));
+    expect(within(screen.getByRole('listbox', { name: 'Зүйл' })).getAllByRole('option').map(o => o.textContent))
+      .toEqual(['Бүх зүйл', '14.7Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих']);
   });
 
   it('behind the review gate with nothing signed off, shows the text and says no amount is confirmed yet', async () => {

@@ -27,7 +27,7 @@ class AnswerValidatorTest {
     void tools() {
         ledger = new ToolLedger(null);
         ledger.sawChunks(List.of("zorchil:14.7:p1", "zorchil:14.7:p7"));
-        ledger.penalty(DRUNK, 1000);
+        ledger.penalty("zorchil", "14.7", "5", DRUNK, 1000);
         ledger.deadlines(List.of(APPEAL));
     }
 
@@ -38,7 +38,7 @@ class AnswerValidatorTest {
     }
 
     static Citation cite(String id) {
-        return new Citation(id, "zorchil", "14.7", "…", "…");
+        return new Citation(id, "zorchil", "14.7", null, "…", "…");
     }
 
     static Option appealOption(String cost) {
@@ -47,14 +47,13 @@ class AnswerValidatorTest {
     }
 
     @Test
-    void faithfulCopyPassesAndIsReplacedByTheRecordedObjects() {
-        // The model dropped the sanctions it did not understand; the record
-        // fills them back in.
-        PenaltyRange copied = new PenaltyRange(400, 400, 400_000L, 400_000L,
-                false, null, null, null, null, null, false);
-        Deadline copiedDl = new Deadline(null, "appeal", 5, "day", "working", null, null,
-                "zorchil_shalgan:1.12");
-        var r = AnswerValidator.validate(answer(copied, List.of(copiedDl),
+    void theSanctionsShownAreTheToolsWhateverTheModelWrote() {
+        // What the 4B model wrote on the GPU (2026-12-24): a penalty of zeros
+        // and a "deadline" of 50 000 төгрөг. Ignored, not refused: the
+        // service shows what the tools returned.
+        PenaltyRange zeros = new PenaltyRange(0, 0, 0L, 0L, false, 0, 0, 0, 0, "individual", false);
+        Deadline invented = new Deadline(0L, "pay_fine", 50000, "төгрөг", "calendar", null, null, null);
+        var r = AnswerValidator.validate(answer(zeros, List.of(invented),
                 List.of(appealOption("Ажлын 5 өдрийн дотор, зардалгүй")),
                 List.of(cite("zorchil:14.7:p1")),
                 "Согтуугаар жолоодсон тохиолдолд 400 нэгж буюу 400 000 төгрөгөөр торгоно."), ledger);
@@ -62,24 +61,75 @@ class AnswerValidatorTest {
         assertThat(r.reason()).isNull();
         assertThat(r.answer().penalty()).isEqualTo(DRUNK);
         assertThat(r.answer().deadlines()).containsExactly(APPEAL);
-    }
 
-    @Test
-    void penaltyTheToolNeverReturnedIsRefused() {
-        PenaltyRange invented = new PenaltyRange(500, 500, 500_000L, 500_000L,
+        // A larger fine in the penalty field does not reach the page either.
+        PenaltyRange inflated = new PenaltyRange(500, 500, 500_000L, 500_000L,
                 true, 12, 12, null, null, "individual", false);
-        var r = AnswerValidator.validate(answer(invented, List.of(), null,
-                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
-        assertThat(r.reason()).contains("penalty");
+        assertThat(AnswerValidator.validate(answer(inflated, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger).answer().penalty()).isEqualTo(DRUNK);
     }
 
     @Test
-    void penaltyWithNoCalculatePenaltyCallIsRefused() {
+    void withNoCalculatePenaltyCallThereIsNoPenaltyWhateverTheModelWrote() {
         var empty = new ToolLedger(null);
         empty.sawChunks(List.of("zorchil:14.7:p1"));
         var r = AnswerValidator.validate(answer(DRUNK, List.of(), null,
                 List.of(cite("zorchil:14.7:p1")), "…"), empty);
-        assertThat(r.ok()).isFalse();
+        assertThat(r.ok()).isTrue();
+        assertThat(r.answer().penalty()).isNull();
+        assertThat(r.answer().deadlines()).isEmpty();
+    }
+
+    @Test
+    void thePenaltyShownIsForAProvisionTheAnswerCites() {
+        PenaltyRange wholeArticle = new PenaltyRange(20, 400, 20_000L, 400_000L,
+                true, null, 12, 7, 30, "individual", false);
+        PenaltyRange elsewhere = new PenaltyRange(50, 50, 50_000L, 50_000L,
+                false, null, null, null, null, "individual", false);
+        var l = new ToolLedger(null);
+        l.sawChunks(List.of("zorchil:14.7:p1", "zorchil:14.8:p1", "zorchil_shalgan:1.12"));
+        l.penalty("zorchil", "14.7", null, wholeArticle, 1000);
+        l.penalty("zorchil", "14.8", null, elsewhere, 1000);
+        l.penalty("zorchil", "14.7", "5", DRUNK, 1000);
+
+        // Of the ranges for the cited article, the one asked for last.
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().penalty()).isEqualTo(DRUNK);
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.8:p1")), "…"), l).answer().penalty()).isEqualTo(elsewhere);
+        // None for a cited article: none shown.
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil_shalgan:1.12")), "…"), l).answer().penalty()).isNull();
+    }
+
+    static Deadline deadline(long id, String kind, int days) {
+        return new Deadline(id, kind, days, "day", "calendar", null, null, "zorchil_shalgan:1.12");
+    }
+
+    @Test
+    void theDeadlinesShownAreThoseTheOptionsLinkThenEachCallsShortest() {
+        Deadline appeal5 = deadline(41, "appeal", 5), appeal10 = deadline(42, "appeal", 10);
+        Deadline pay30 = deadline(51, "pay_fine", 30);
+        Deadline other3 = deadline(61, "other", 3), other7 = deadline(62, "other", 7);
+        var l = new ToolLedger(null);
+        l.sawChunks(List.of("zorchil:14.7:p1"));
+        l.deadlines(List.of(appeal5, appeal10));
+        l.deadlines(List.of(pay30));
+        l.deadlines(List.of(other3, other7));
+        l.deadlines(List.of(appeal5, appeal10));   // asked twice
+        l.deadlines(List.of());                     // a kind with none
+
+        Option linksAppeal10 = new Option("Гомдол", "…", "…", 42L, List.of("zorchil:14.7:p1"));
+        Option linksOther7 = new Option("Бусад", "…", "…", 62L, List.of("zorchil:14.7:p1"));
+        // Linked first, in the options' order; then the shortest of each call
+        // with no link; "other" only through a link; each once.
+        assertThat(AnswerValidator.validate(answer(null, List.of(), List.of(linksAppeal10, linksOther7),
+                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().deadlines())
+                .containsExactly(appeal10, other7, pay30);
+        // No links: each call's shortest, without "other".
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().deadlines())
+                .containsExactly(appeal5, pay30);
     }
 
     @Test
@@ -87,24 +137,6 @@ class AnswerValidatorTest {
         var r = AnswerValidator.validate(answer(null, List.of(), null,
                 List.of(cite("zorchil:14.7:p1"), cite("zorchil:99.1")), "…"), ledger);
         assertThat(r.reason()).contains("zorchil:99.1");
-    }
-
-    @Test
-    void deadlineTheToolNeverReturnedIsRefused() {
-        Deadline invented = new Deadline(null, "appeal", 14, "day", "calendar", null, null,
-                "zorchil_shalgan:1.12");
-        var r = AnswerValidator.validate(answer(null, List.of(invented), null,
-                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
-        assertThat(r.reason()).contains("deadline");
-    }
-
-    @Test
-    void workingDaysCopiedAsCalendarDaysIsRefused() {
-        Deadline wrongBasis = new Deadline(null, "appeal", 5, "day", "calendar", null, null,
-                "zorchil_shalgan:1.12");
-        var r = AnswerValidator.validate(answer(null, List.of(wrongBasis), null,
-                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
-        assertThat(r.ok()).isFalse();
     }
 
     @Test
@@ -160,26 +192,26 @@ class AnswerValidatorTest {
         ledger.sawChunk("zorchil:14.7:p7", PART_7);
 
         // Verbatim, across a line break of the page, in the model's own quotation marks.
-        var kept = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+        var kept = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", null,
                 "«согтуурсан үедээ жолоодсон бол хүнийг дөрвөн зуун нэгжтэй»", "Согтуугаар жолоодсон тохиолдол.")), ledger);
         assertThat(kept.ok()).isTrue();
         assertThat(kept.answer().citations().get(0).quote())
                 .isEqualTo("«согтуурсан үедээ жолоодсон бол хүнийг дөрвөн зуун нэгжтэй»");
 
         // Words left out with an ellipsis: both pieces are in the text.
-        var elided = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+        var elided = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", null,
                 "согтуурсан үедээ жолоодсон бол … жолоодох эрхийг нэг жилийн хугацаагаар хасна.", "…")), ledger);
         assertThat(elided.answer().citations().get(0).quote()).isNotNull();
 
         // The same two pieces the other way round are not what the provision
         // says: the provision's own opening is shown instead.
-        var rearranged = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+        var rearranged = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", null,
                 "жолоодох эрхийг нэг жилийн хугацаагаар хасна … согтуурсан үедээ жолоодсон бол", "…")), ledger);
         assertThat(rearranged.ok()).isTrue();
         assertThat(rearranged.answer().citations().get(0).quote()).isEqualTo(PART_7);
 
         // A paraphrase with a changed amount: served, but not as the law's wording.
-        var paraphrase = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7",
+        var paraphrase = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", null,
                 "согтуугаар жолоодсон бол хүнийг таван зуун нэгжээр торгоно", "…")), ledger);
         assertThat(paraphrase.ok()).isTrue();
         assertThat(paraphrase.answer().citations().get(0).quote()).isEqualTo(PART_7)
@@ -188,11 +220,11 @@ class AnswerValidatorTest {
         // Too short to prove anything, or no quote at all (the model is no
         // longer asked for one): the opening. A chunk whose text no tool
         // returned: nothing.
-        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", "бол", "…")),
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", "zorchil", "14.7", null, "бол", "…")),
                 ledger).answer().citations().get(0).quote()).isEqualTo(PART_7);
-        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", null, null, null, "…")),
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p7", null, null, null, null, "…")),
                 ledger).answer().citations().get(0).quote()).isEqualTo(PART_7);
-        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7",
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
                 "согтуурсан үедээ жолоодсон бол", "…")), ledger).answer().citations().get(0).quote()).isNull();
     }
 
@@ -218,10 +250,72 @@ class AnswerValidatorTest {
         assertThat(AnswerValidator.opening("14.7 дугаар зүйл. Гарчиг\n ")).isEqualTo("14.7 дугаар зүйл. Гарчиг");
     }
 
+    // A sub-chunk of a long article: parts 1 to 6, with items under 5.
+    static final String PARTS_1_TO_6 = "14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих\n"
+            + "1.Тээврийн хэрэгсэл жолоодох эрхгүй хүн тээврийн хэрэгсэл жолоодсон бол хүнийг дөрвөн зуун нэгжтэй "
+            + "тэнцэх хэмжээний төгрөгөөр торгоно.\n"
+            + "5.Жолооч:\n5.1.согтуурсан, мансуурсан үедээ тээврийн хэрэгсэл жолоодсон;\n"
+            + "5.3.шалгуулахаас зайлсхийсэн бол дөрвөн зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.\n"
+            + "6.Ядарсан үедээ тээврийн хэрэгсэл жолоодсон бол хүнийг хорин таван нэгжтэй тэнцэх хэмжээний "
+            + "төгрөгөөр торгоно.";
+
+    Citation recorded(String part) {
+        return AnswerValidator.asRecorded(new Citation("zorchil:14.7:p1", null, null, part, null, "…"), ledger);
+    }
+
+    @Test
+    void aCitationOfOnePartOfALongArticleShowsThatPartsWords() {
+        ledger.sawChunk("zorchil:14.7:p1", PARTS_1_TO_6);
+        // However the model writes the part.
+        for (String named : List.of("6", "14.7.6", "6 дахь хэсэг")) {
+            assertThat(recorded(named).part()).as(named).isEqualTo("6");
+            assertThat(recorded(named).quote()).as(named).startsWith("6.Ядарсан үедээ");
+        }
+        // A part's own line, not its first item's; an item, its line.
+        assertThat(recorded("5").quote()).startsWith("5.Жолооч:\n5.1.согтуурсан");
+        assertThat(recorded("5.3").part()).isEqualTo("5.3");
+        assertThat(recorded("5.3").quote()).startsWith("5.3.шалгуулахаас");
+        // A part the text does not have is not shown: no part, the chunk's opening.
+        assertThat(recorded("9").part()).isNull();
+        assertThat(recorded("9").quote()).startsWith("1.Тээврийн хэрэгсэл");
+        assertThat(recorded("51").part()).isNull();
+        // None named: as before.
+        assertThat(recorded(null).part()).isNull();
+        assertThat(recorded(null).quote()).startsWith("1.Тээврийн хэрэгсэл");
+        // The law and article still come from the id.
+        assertThat(recorded("6").article()).isEqualTo("14.7");
+    }
+
+    @Test
+    void aWhyRelevantThatCopiesTheProvisionIsDroppedAndALongOneIsCut() {
+        ledger.sawChunk("zorchil:14.7:p1", PARTS_1_TO_6);
+        // Part 6 copied out, as the 4B model did on the GPU. Its 25 units are
+        // no tool's: in the copy they refused the answer. The copy is not
+        // served; the law's words are, as the quote.
+        String copy = "6.Ядарсан үедээ тээврийн хэрэгсэл жолоодсон бол хүнийг хорин таван нэгжтэй "
+                + "тэнцэх хэмжээний төгрөгөөр торгоно.";
+        var copied = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", null, null, "6", null, copy)), ledger);
+        assertThat(copied.reason()).isNull();
+        assertThat(copied.answer().citations().get(0).whyRelevant()).isNull();
+        assertThat(copied.answer().citations().get(0).quote()).startsWith("6.Ядарсан үедээ");
+
+        // Long, in the model's own words: cut at a word.
+        String own = "Энэ заалт нь жолооч ядарсан үедээ жолоодсон тохиолдлыг зохицуулдаг бөгөөд ".repeat(4).strip();
+        String cut = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", null, null, null, null, own)), ledger)
+                .answer().citations().get(0).whyRelevant();
+        assertThat(cut).endsWith("…").hasSizeLessThanOrEqualTo(AnswerValidator.WHY_CHARS + 1);
+        assertThat(own).startsWith(cut.substring(0, cut.length() - 1));
+
+        // Short: as written.
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", null, null, null, null,
+                " Ядарсан үедээ жолоодсон тохиолдол. ")), ledger).answer().citations().get(0).whyRelevant())
+                .isEqualTo("Ядарсан үедээ жолоодсон тохиолдол.");
+    }
+
     @Test
     void theLawAndArticleOfACitationComeFromItsChunkId() {
         ledger.sawChunk("zorchil_shalgan:1.12:p2", "2.Шийтгэлд гомдол гаргана.");
-        var r = AnswerValidator.validate(citing(new Citation("zorchil_shalgan:1.12:p2", "zorchil", "14.8",
+        var r = AnswerValidator.validate(citing(new Citation("zorchil_shalgan:1.12:p2", "zorchil", "14.8", null,
                 null, "Гомдол гаргах эрх.")), ledger);
         assertThat(r.ok()).isTrue();
         Citation served = r.answer().citations().get(0);
@@ -232,12 +326,12 @@ class AnswerValidatorTest {
 
     @Test
     void aFigureInWhyACitationIsRelevantIsCheckedLikeAnyProse() {
-        var r = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
+        var r = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null, null,
                 "Энэ заалтаар 250 нэгжээр торгоно.")), ledger);
         assertThat(r.ok()).isFalse();
         assertThat(r.reason()).contains("250");
         // A figure a tool did return may be restated there.
-        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
+        assertThat(AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null, null,
                 "Энэ заалтаар 400 нэгжээр торгоно.")), ledger).ok()).isTrue();
     }
 
@@ -315,7 +409,7 @@ class AnswerValidatorTest {
                 List.of(cite("zorchil:14.7:p1")), "Гомдол гаргаж болно."), ledger);
         assertThat(drift.reason()).startsWith("not Mongolian:");
 
-        var chinese = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null,
+        var chinese = AnswerValidator.validate(citing(new Citation("zorchil:14.7:p1", "zorchil", "14.7", null, null,
                 "Энэ заалт 酒后驾驶 тухай.")), ledger);
         assertThat(chinese.reason()).isEqualTo("not Mongolian: letters of the han script");
         // The reason names the rule, never the text: it is logged, and the text restates the question.
@@ -336,6 +430,21 @@ class AnswerValidatorTest {
         var r = AnswerValidator.validate(answer(null, List.of(), List.of(o),
                 List.of(cite("zorchil:14.7:p1")), "…"), ledger);
         assertThat(r.reason()).contains("999");
+    }
+
+    @Test
+    void anOptionLinkedToDeadlineZeroLinksNone() {
+        // Seen on the CPU model: 0 where it meant "no deadline". No deadline's id is below 1.
+        Option zero = new Option("Торгуулиа төлөх", "…", "…", 0L, List.of("zorchil:14.7:p1"));
+        var r = AnswerValidator.validate(answer(null, List.of(), List.of(zero, appealOption("…")),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+        assertThat(r.reason()).isNull();
+        assertThat(r.answer().options()).extracting(Option::deadlineId).containsExactly(null, 41L);
+        assertThat(r.answer().options().get(0).labelMn()).isEqualTo("Торгуулиа төлөх");
+
+        Option negative = new Option("Гомдол", "…", "…", -1L, List.of("zorchil:14.7:p1"));
+        assertThat(AnswerValidator.validate(answer(null, List.of(), List.of(negative),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger).answer().options().get(0).deadlineId()).isNull();
     }
 
     @Test

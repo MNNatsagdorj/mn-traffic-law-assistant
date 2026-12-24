@@ -257,7 +257,7 @@ class AdminDbTest {
 
     static AnswerContract answer() {
         return new AnswerContract("Та согтуугаар жолоодсон байна.", List.of("Зогсоо."), List.of(), null, List.of(),
-                List.of(new Citation("zorchil:14.7", "zorchil", "14.7", "…", "Согтуу жолоодох")),
+                List.of(new Citation("zorchil:14.7", "zorchil", "14.7", null, "…", "Согтуу жолоодох")),
                 Confidence.MEDIUM, "Цагдаад хандана уу.", "disclaimer");
     }
 
@@ -267,9 +267,11 @@ class AdminDbTest {
 
     @Test
     void questionsAreStoredEncryptedAndReadOnlyWithARecordedReason() {
-        writer.record(QUESTION, answer(), Set.of("zorchil:14.7", "zorchil:3.4"), false, 1234, "203.0.113.7");
+        writer.record(QUESTION, answer(), Set.of("zorchil:14.7", "zorchil:3.4"), null, 1234, "203.0.113.7");
         QuestionRow row = log.list(null, false, 1).getFirst();
         assertThat(row.model()).isEqualTo("test-model");
+        assertThat(row.refused()).isFalse();
+        assertThat(row.refusalReason()).isNull();
         assertThat(row.retrievedIds()).containsExactly("zorchil:14.7", "zorchil:3.4");
         assertThat(row.citedIds()).containsExactly("zorchil:14.7");
         assertThat(row.grounded()).isTrue();
@@ -315,9 +317,25 @@ class AdminDbTest {
     }
 
     @Test
+    void whyAnAnswerWasRefusedIsKeptInTheClearAndListed() {
+        // Read back as the backend's role (010_refusal_reason.sql grants it the column).
+        writer.record(QUESTION, answer(), Set.of("zorchil:14.7"),
+                "citation to a chunk no tool returned: zorchil:14.8", 900, null);
+        QuestionRow refused = log.list(null, false, 1).getFirst();
+        assertThat(refused.refused()).isTrue();
+        assertThat(refused.refusalReason()).isEqualTo("citation to a chunk no tool returned: zorchil:14.8");
+        assertThat(jdbc.sql("SELECT refusal_reason FROM qa_log WHERE id = :id").param("id", refused.id())
+                .query(String.class).single()).startsWith("citation to a chunk");
+
+        // A reason longer than any the validator writes is cut, not refused by the database.
+        writer.record(QUESTION, answer(), Set.of(), "x".repeat(1000), 900, null);
+        assertThat(log.list(null, false, 1).getFirst().refusalReason()).hasSize(300);
+    }
+
+    @Test
     void aRowWhoseKeyIsNotConfiguredIsNotOpenedAndNotRecordedAsRead() {
         PiiKeys other = new PiiKeys(Base64.getEncoder().encodeToString(new byte[32]), "t_k9", "");
-        new QaLogWriter(qaLog, other, json, "test-model").record(QUESTION, answer(), Set.of(), false, 5, null);
+        new QaLogWriter(qaLog, other, json, "test-model").record(QUESTION, answer(), Set.of(), null, 5, null);
         long id = newest();
         assertThat(statusOf(() -> log.reveal(id, new RevealRequest("checking a complaint"), SA)))
                 .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
@@ -327,7 +345,7 @@ class AdminDbTest {
     @Test
     void withoutAKeyNothingIsLogged() {
         long before = jdbc.sql("SELECT count(*) FROM qa_log").query(Long.class).single();
-        new QaLogWriter(qaLog, new PiiKeys("", "k1", ""), json, "m").record(QUESTION, answer(), Set.of(), false, 5, null);
+        new QaLogWriter(qaLog, new PiiKeys("", "k1", ""), json, "m").record(QUESTION, answer(), Set.of(), null, 5, null);
         assertThat(jdbc.sql("SELECT count(*) FROM qa_log").query(Long.class).single()).isEqualTo(before);
     }
 }
