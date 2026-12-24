@@ -18,6 +18,13 @@ export type QuestionRow = Schemas['QuestionRow'];
 export type Access = Schemas['Access'];
 export type Revealed = Schemas['Revealed'];
 export type AnswerContract = Schemas['AnswerContract'];
+export type FaqView = Schemas['FaqView'];
+export type Faq = Schemas['Faq'];
+export type FaqEvent = Schemas['FaqEvent'];
+export type FaqProvision = Schemas['Provision'];
+export type MatchTest = Schemas['MatchTest'];
+export type Near = Schemas['Near'];
+export type FaqText = { question: string; wordings: string[]; answer: string; chunkIds: string[] };
 export type Kind = 'penalty' | 'deadline';
 export type Action = 'qa_pass' | 'approve' | 'reject';
 export type DeskRole = 'qa' | 'official';
@@ -45,7 +52,7 @@ export function onSignedOut(listener: (() => void) | null) {
 
 type Body = Record<string, unknown>;
 
-async function request<T>(path: string, body?: Body, method?: 'POST' | 'PATCH', retried = false): Promise<T> {
+async function request<T>(path: string, body?: Body, method?: 'POST' | 'PATCH' | 'PUT', retried = false): Promise<T> {
   const write = body !== undefined;
   if (write && !csrf) await me();
   const init: RequestInit = write
@@ -152,6 +159,50 @@ export function history(p: { kind: Kind | ''; mine: boolean; before?: number; li
 
 export function provisionHistory(kind: string, rowId: number) {
   return request<HistoryEvent[]>('/api/review/history/provision?' + query({ kind, rowId }));
+}
+
+// ---------------------------------------------------------------- review: frequent questions
+// Answers staff write and an official approves (011_faq.sql); the chat serves
+// them in place of the model's. An edit and an approval name the text they
+// were made on (writtenAt): changed since, the server refuses with 409.
+
+export function faqs() {
+  return request<FaqView[]>('/api/review/faq');
+}
+
+export function writeFaq(text: FaqText) {
+  return request<FaqView>('/api/review/faq', text);
+}
+
+export function editFaq(id: number, text: FaqText, writtenAt: string) {
+  return request<FaqView>(`/api/review/faq/${id}`, { ...text, writtenAt }, 'PUT');
+}
+
+export function approveFaq(id: number, writtenAt: string) {
+  return request<FaqView>(`/api/review/faq/${id}/approve`, { writtenAt });
+}
+
+/** An approved answer back to draft, unedited: to approve it again, as after the law it cites changed. */
+export function reopenFaq(id: number) {
+  return request<FaqView>(`/api/review/faq/${id}/reopen`, {});
+}
+
+export function retireFaq(id: number) {
+  return request<FaqView>(`/api/review/faq/${id}/retire`, {});
+}
+
+export function faqHistory(id: number) {
+  return request<FaqEvent[]>(`/api/review/faq/${id}/history`);
+}
+
+/** Provisions to rest an answer on: a search, or one chunk id ("durem:2.1"). */
+export function faqProvisions(q: string) {
+  return request<FaqProvision[]>('/api/review/faq/provisions?' + query({ q }));
+}
+
+/** Which answers a question meets, and whether the chat would serve one. */
+export function faqMatch(q: string) {
+  return request<MatchTest>('/api/review/faq/match?' + query({ q }));
 }
 
 // ---------------------------------------------------------------- super-admin: accounts

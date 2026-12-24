@@ -55,6 +55,15 @@ public class QaLogWriter {
      */
     public void record(String question, AnswerContract answer, Collection<String> retrieved,
                        String refusalReason, long latencyMs, String client) {
+        record(question, answer, retrieved, refusalReason, latencyMs, client, model);
+    }
+
+    /**
+     * @param answeredBy what answered in place of the configured model: a
+     *                   reviewed answer ("faq:12", ChatService.FAQ_MODEL)
+     */
+    public void record(String question, AnswerContract answer, Collection<String> retrieved,
+                       String refusalReason, long latencyMs, String client, String answeredBy) {
         PiiCipher cipher = keys.current().orElse(null);
         if (cipher == null) return;
         try {
@@ -64,7 +73,7 @@ public class QaLogWriter {
             qaLog.insert(new NewRow(
                     retrieved.stream().sorted().toArray(String[]::new),
                     cited,
-                    model,
+                    answeredBy,
                     answer.isGrounded(),
                     refusalReason != null,
                     (int) Math.min(latencyMs, Integer.MAX_VALUE),

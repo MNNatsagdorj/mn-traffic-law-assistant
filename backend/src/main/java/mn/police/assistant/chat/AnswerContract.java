@@ -63,28 +63,54 @@ public record AnswerContract(
         String escalation,
 
         // Fixed text under every answer. Set by the service, not the model.
-        String disclaimer
+        String disclaimer,
+
+        // Set only on an answer staff wrote and an official approved, served
+        // in place of the model's (FaqService), and labelled so on the page.
+        // Never the model's: AnswerValidator clears it, and the model is not
+        // shown it.
+        Reviewed reviewed
 ) {
+
+    /** The answer as the model's are built: nothing reviewed about it. */
+    public AnswerContract(String situationSummary, List<String> immediateSteps, List<Option> options,
+                          PenaltyRange penalty, List<Deadline> deadlines, List<Citation> citations,
+                          Confidence confidence, String escalation, String disclaimer) {
+        this(situationSummary, immediateSteps, options, penalty, deadlines, citations,
+                confidence, escalation, disclaimer, null);
+    }
 
     public AnswerContract withDisclaimer(String text) {
         return new AnswerContract(situationSummary, immediateSteps, options,
-                penalty, deadlines, citations, confidence, escalation, text);
+                penalty, deadlines, citations, confidence, escalation, text, reviewed);
     }
 
     public AnswerContract withSanctions(PenaltyRange p, List<Deadline> d) {
         return new AnswerContract(situationSummary, immediateSteps, options,
-                p, d, citations, confidence, escalation, disclaimer);
+                p, d, citations, confidence, escalation, disclaimer, reviewed);
     }
 
     public AnswerContract withCitations(List<Citation> c) {
         return new AnswerContract(situationSummary, immediateSteps, options,
-                penalty, deadlines, c, confidence, escalation, disclaimer);
+                penalty, deadlines, c, confidence, escalation, disclaimer, reviewed);
     }
 
     public AnswerContract withOptions(List<Option> o) {
         return new AnswerContract(situationSummary, immediateSteps, o,
-                penalty, deadlines, citations, confidence, escalation, disclaimer);
+                penalty, deadlines, citations, confidence, escalation, disclaimer, reviewed);
     }
+
+    public AnswerContract withReviewed(Reviewed r) {
+        return new AnswerContract(situationSummary, immediateSteps, options,
+                penalty, deadlines, citations, confidence, escalation, disclaimer, r);
+    }
+
+    /**
+     * Which reviewed answer this is: the frequent question it was written
+     * for, shown with it so the reader can tell whether it is theirs, and when
+     * an official approved it.
+     */
+    public record Reviewed(long faqId, String question, java.time.OffsetDateTime approvedAt) {}
 
     public record Option(String labelMn,
                          String descriptionMn,

@@ -104,6 +104,7 @@ docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 007_app_role.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 008_admin.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 009_second_factor.sql
 docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 010_refusal_reason.sql
+docker exec -i police_chatbot-db-1 psql -U traffic -d traffic < 011_faq.sql
 docker exec police_chatbot-db-1 psql -U traffic -d traffic -c '\dt'   # sanity
 
 python embed_load.py --corpus corpus.jsonl     # refuses to run without 004
@@ -117,13 +118,14 @@ put `DB_PASSWORD=traffic` in `.env` to keep using it, or change it with
 logs in with `PG_DSN`, or else as `traffic` on this host with `DB_PASSWORD`;
 the `*DbTest` classes take `IT_DB_PASSWORD`.
 
-`init.sql` runs only when the `pgdata` volume is created; 002–010 are
+`init.sql` runs only when the `pgdata` volume is created; 002–011 are
 applied by hand after it, in that order. Re-running 007 resets the backend
-role's grants to 007's list: re-run 008, 009 and 010 after it (008 resets
+role's grants to 007's list: re-run 008, 009, 010 and 011 after it (008 resets
 those on `qa_log`: re-run 010 after it). After a schema change:
-`docker compose down -v && docker compose up -d db`, then re-apply 002–010.
+`docker compose down -v && docker compose up -d db`, then re-apply 002–011.
 `down -v` also deletes `review_event`, the review history, `account_event`,
-`pii_access`, the question log and every second factor (`staff_totp`):
+`pii_access`, the question log, every second factor (`staff_totp`) and the
+reviewed answers with their history (`faq`, `faq_event`):
 export them first once they matter.
 
 The backend logs in as `traffic_app` (007), not as the owner `traffic`. It
@@ -173,7 +175,8 @@ environment. In the clear: when, which chunks were retrieved and cited, the
 model, grounded or refused, the confidence, the time taken, and for a
 refusal the check the answer failed (010: `refusal_reason`, the validator's
 own words, which hold rule names, chunk ids and figures, never the question;
-the admin site shows it in Mongolian under Татгалзсан шалтгаан). The client
+the admin site shows it in Mongolian under Татгалзсан шалтгаан). A question
+a reviewed answer took is logged with `faq:<id>` as its model. The client
 address is kept only as a keyed hash. Questions are deleted after
 `config.qa_log_retention_days` (365), daily at 03:30.
 
@@ -195,6 +198,40 @@ and why to `pii_access` before it hands over the ciphertext
 any other way, and cannot change or delete `pii_access`. The admin site lists
 every reading (Үзсэн тэмдэглэл).
 
+### Reviewed answers
+
+The model on a small graphics card takes minutes over a question and often
+refuses it (items 32, 33). For a question people ask again and again, staff
+write the answer once on the admin site (Түгээмэл асуулт), and the chat
+serves it at once, without the search or the model, to a question near
+enough to it (`011_faq.sql`, `faq/`, item 37).
+
+- **Who.** A qa or official account writes and edits an answer; an official
+  who neither wrote nor last edited its text approves it; only an official
+  retires one. An edit makes an answer a draft again, approved or not. An
+  approval and an edit name the version they were made on: changed since,
+  nothing happens and the desk says so, so nobody approves words they have
+  not read. The table's trigger holds the same rules whatever the backend
+  sends, appends every change to `faq_event`, and refuses a delete by the
+  backend.
+- **What it rests on.** One to eight provisions in force. Approval records
+  the md5 of their text: a corpus refresh that amends or repeals one stops
+  the answer being served (Батлагдсан · өгөхгүй байна) until someone sends
+  it back to draft (Ноорог болгох) and an official approves it again on
+  today's text.
+- **Near enough.** The question and up to ten other wordings (how people
+  actually ask it; not shown) each have a bge-m3 embedding, read as the
+  search reads a question (Latin letters in Cyrillic, from a capital).
+  Served when the nearest wording is at least `app.faq.min-similarity`
+  (0.88) near, and both name the same licence categories and numbers (Б
+  and B are B; C1; 2). The desk's tester (Турших) shows what a question
+  would meet, and why not. When the embedding server or the database does
+  not answer, the question goes to the model.
+- **What the reader sees.** The answer, its provisions as under a model's
+  answer, and Хянагдсан хариулт with the question it was written for and the
+  day it was approved: it was chosen because the reader's question is near
+  it, not the same.
+
 ### Admin site
 
 One backend serves two separate sites: the citizen site in `web-citizen/`
@@ -202,8 +239,9 @@ One backend serves two separate sites: the citizen site in `web-citizen/`
 `web-admin/` (`/api/auth`, `/api/review` for the two review roles,
 `/api/admin` for the super-admin).
 Every other path is refused, including the old `review.html`, which the admin
-site replaces. Each account lands on its own pages: reviewers on the desk,
-a super-admin on accounts (Бүртгэл, Бүртгэлийн түүх) and the question log
+site replaces. Each account lands on its own pages: reviewers on the desk
+(Хянах, Түүх, and Түгээмэл асуулт: see "Reviewed answers"), a super-admin
+on accounts (Бүртгэл, Бүртгэлийн түүх) and the question log
 (Асуултууд, Үзсэн тэмдэглэл).
 
 Locally, with db and redis up and the jar built (`cd backend && mvn -DskipTests clean package`):
@@ -290,7 +328,8 @@ situation in free text and shows the validated answer as one card: the
 summary, numbered steps, the options side by side (never ranked), the penalty
 block, each deadline with its day basis and what starts the clock, the cited
 provisions with a link to the law's page on legalinfo.mn, and the backend's
-disclaimer under every answer. Тусламж has the emergency numbers as phone
+disclaimer under every answer. A reviewed answer is labelled Хянагдсан
+хариулт, with the question it was written for and the day it was approved. Тусламж has the emergency numbers as phone
 links, what the service is and is not, the laws it answers from with the day
 their text was fetched (`GET /api/laws`), and what happens to a question.
 
@@ -599,6 +638,7 @@ init.sql                  pgvector + pg_trgm schema, penalties, config, audit lo
 008_admin.sql             migration: super-admin, account_event, encrypted qa_log, pii_access, reveal_question()
 009_second_factor.sql     migration: staff_totp, the staff's second sign-in factor, and who may set or reset it
 010_refusal_reason.sql    migration: qa_log.refusal_reason, which check a refused answer failed
+011_faq.sql               migration: faq, faq_event: reviewed answers to frequent questions, four eyes
 docker-compose.yml        db, redis, tei, reranker (profile), llm (profile, GPU),
                           llm-cpu (profile, no GPU), backend (profile)
 
@@ -639,6 +679,8 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     tools/LawTools            searchLaw, getArticle, calculatePenalty, escalateToHuman
     tools/ProcedureTools      getDeadlines, getProcedure
     review/ReviewController   /api/review/{queue,progress,decide,undo,history}
+    faq/FaqController         /api/review/faq: write, edit, approve, reopen, retire, history, test a question
+    faq/FaqService            a reviewed answer near enough the question, served without the model
     auth/SecurityConfig       who may call what; anything not listed is refused
     auth/AuthController       /api/auth/{me,login,second-factor,logout,password}: staff sign-in, two steps
     auth/Totp                 RFC 6238 codes, base32 secrets, the otpauth:// address
@@ -1601,6 +1643,39 @@ the penalty parser.
     again), `ChatFlowDbTest` (a Latin and a lower-case question searched as
     written Cyrillic).
 
+37. **The same questions waited minutes for the model, and were often
+    refused.** Staff now write the answer to a frequent question once; an
+    official who did not write it approves it; the chat serves it at once to
+    a question near enough ("Reviewed answers"). How near is near enough was
+    measured with TEI (bge-m3) on four questions, each against paraphrases,
+    near misses (the same words about something else: a C licence for a B,
+    a drunk driver's passenger, a second offence), the other questions'
+    paraphrases and unrelated questions. Cosine similarity to the question:
+
+    | | n | lowest | median | highest |
+    |---|---|---|---|---|
+    | Paraphrase | 12 | 0.688 | 0.863 | 0.943 |
+    | Near miss | 12 | 0.574 | 0.728 | 0.866 |
+    | Another question's paraphrase | 36 | 0.344 | 0.487 | 0.651 |
+    | Unrelated | 20 | 0.343 | 0.455 | 0.592 |
+
+    No threshold tells paraphrases from near misses: the C licence question
+    was 0.856 near the B licence one, nearer than half the B question's own
+    paraphrases. A miss costs a slow answer from the model; a false match
+    serves another question's answer labelled as reviewed. So: 0.88, above
+    the nearest near miss (0.866); the same licence categories and numbers
+    in both, which the C licence fails at any similarity; and other
+    wordings, since at 0.88 only 4 of the 12 paraphrases reached their one
+    question. Checked: `FaqDbTest` (as the backend's role: four eyes, a
+    version changed since it was read, the trigger refusing what the
+    backend must not do, an amended or repealed provision, categories,
+    wordings, the threshold, an embedding server down), `FaqServiceTest`
+    (categories and numbers), `ChatFlowDbTest` (served with no model call,
+    no search and no steps, logged as `faq:77`), `ChatPromptTest` (the model
+    can neither see nor set `reviewed`), the admin site's tests (writing,
+    approving one's own and another's, a refusal, a changed law, editing,
+    the tester) and the citizen site's (the label).
+
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
 containers started from an older compose file keep their old port bindings
@@ -1613,7 +1688,11 @@ answer the question: a wrong reading of a cited provision is served (item
 33). Only the search with the question reads Latin letters (item 36): the
 Дүрэм and Торгууль search fields do not, and a word the law does not have
 gets the likeliest spelling, which may be wrong ("martsan" is read марцан,
-not мартсан).
+not мартсан). The reviewed answers' threshold rests on twelve paraphrases
+written for the test, not on real questions, and a meaning carried by a
+word rather than a letter or a digit ("хоёр дахь удаа", a second time) is
+not compared: write the other wordings, and try them with Турших. No
+reviewed answer has been written yet.
 
 ## Version notes
 

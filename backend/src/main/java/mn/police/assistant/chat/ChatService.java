@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import mn.police.assistant.faq.FaqService;
 import mn.police.assistant.qalog.QaLogWriter;
 import mn.police.assistant.retrieval.LatinMongolian;
 import mn.police.assistant.tools.LawTools;
@@ -136,17 +137,19 @@ public class ChatService {
     private final LatinMongolian latin;
     private final QaLogWriter qaLog;
     private final ModelGate gate;
+    private final FaqService faqs;
     private final BeanOutputConverter<AnswerContract> converter =
             new BeanOutputConverter<>(AnswerContract.class);
 
     public ChatService(ChatModel model, LawTools lawTools, LatinMongolian latin,
-                       ProcedureTools procedureTools, QaLogWriter qaLog, ModelGate gate,
+                       ProcedureTools procedureTools, QaLogWriter qaLog, ModelGate gate, FaqService faqs,
                        @Value("${app.branding.official:false}") boolean official,
                        @Value("${app.llm.disable-thinking:true}") boolean disableThinking) {
         this.lawTools = lawTools;
         this.latin = latin;
         this.qaLog = qaLog;
         this.gate = gate;
+        this.faqs = faqs;
         this.client = ChatClient.builder(model)
                 .defaultSystem(systemPrompt(official, disableThinking))
                 .defaultTools(lawTools, procedureTools)
@@ -199,6 +202,8 @@ public class ChatService {
         try {
             ObjectNode root = (ObjectNode) JSON.readTree(schema);
             drop(root, "disclaimer");
+            // Only an answer an official approved is marked reviewed (FaqService).
+            drop(root, "reviewed");
             // The penalty and the deadlines are the service's (whatever the
             // model writes there is ignored), but they stay in the schema, small
             // and optional. All their fields were required, so the model wrote
@@ -320,6 +325,16 @@ public class ChatService {
      */
     public AnswerContract answer(String question, String clientAddress, Consumer<ChatEvent> events) {
         long started = System.nanoTime();
+        // An answer staff wrote and an official approved, when the question is
+        // close enough to the one it was written for: at once, with no search
+        // and no model, and labelled as reviewed on the page.
+        java.util.Optional<FaqService.Served> reviewed = faqs.answer(question);
+        if (reviewed.isPresent()) {
+            FaqService.Served faq = reviewed.get();
+            qaLog.record(question, faq.answer(), faq.chunkIds(), null,
+                    (System.nanoTime() - started) / 1_000_000, clientAddress, FAQ_MODEL + faq.faqId());
+            return faq.answer();
+        }
         Consumer<ChatEvent> tell = events == null ? e -> {} : events;
         ToolLedger ledger = new ToolLedger(step -> tell.accept(ChatEvent.progress(step.mn)));
         // Searched before the model's turn, and before waiting for it: a
@@ -373,6 +388,13 @@ public class ChatService {
         return served;
     }
 
+    /**
+     * qa_log's model for a reviewed answer, with its id after it ("faq:12"):
+     * the log tells which questions were answered by which reviewed answer,
+     * and which by the model.
+     */
+    public static final String FAQ_MODEL = "faq:";
+
     /** The id of the search the service runs with the question itself (conversation). */
     static final String QUESTION_SEARCH = "search_question";
 
@@ -384,8 +406,8 @@ public class ChatService {
      * the question alone, and the model searches as before.
      *
      * <p>A question typed in Latin letters is searched in Cyrillic
-     * ({@link LatinMongolian}), every question starting with a capital
-     * ({@link #capitalized}), and the call shows the model that spelling.
+     * ({@link LatinMongolian#asSearched}), every question starting with a
+     * capital, and the call shows the model that spelling.
      * What was found goes to {@code found} as well, when there is any.
      *
      * <p>Left to the model, the first search went wrong two ways (Qwen3-4B on
@@ -403,7 +425,7 @@ public class ChatService {
         String query;
         List<LawTools.SearchHit> hits;
         try {
-            query = capitalized(latin.toCyrillic(question));
+            query = latin.asSearched(question);
             hits = lawTools.searchLaw(query, null, new ToolContext(Map.of(ToolLedger.KEY, ledger)));
         } catch (RuntimeException e) {
             log.warn("search with the question failed: {}", e.getClass().getSimpleName());
@@ -419,23 +441,6 @@ public class ChatService {
                         JsonParser.toJson(hits))))
                 .build();
         return List.of(asked, call, result);
-    }
-
-    /**
-     * The text starting with a capital, as written text does. The embedding
-     * model tells "торгуулийг" from "Торгуулийг": twelve questions typed in
-     * lower case found 45 of the 60 provisions the same questions found with
-     * their capital, and another first one for two of them (2026-12-24).
-     */
-    static String capitalized(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (Character.isLetter(c)) {
-                return Character.isUpperCase(c) ? text
-                        : text.substring(0, i) + Character.toUpperCase(c) + text.substring(i + 1);
-            }
-        }
-        return text;
     }
 
     /**

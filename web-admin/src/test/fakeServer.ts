@@ -2,7 +2,9 @@
 // token (rotated after the password, at sign-in, sign-out and expiry, refused
 // when stale, as Spring Security does), the two sign-in steps, the review
 // endpoints and their history.
-import type { Access, Account, AccountEvent, HistoryEvent, QueueRow, QuestionRow } from '../api/client';
+import type {
+  Access, Account, AccountEvent, Faq, FaqEvent, FaqProvision, FaqView, HistoryEvent, QueueRow, QuestionRow,
+} from '../api/client';
 
 export const ROWS: QueueRow[] = [
   { kind: 'penalty', rowId: 1, lawId: 'zorchil', lawName: 'Зөрчлийн тухай', article: '14.7', part: '5.3',
@@ -76,6 +78,9 @@ export function fakeServer(account: FakeAccount = { username: 'bat', displayName
     decided: new Set<number>(),
     /** the super-admin's data: accounts, their history, questions, readings */
     admin: adminData(),
+    /** the frequent questions' answers and their history, by answer id */
+    faqs: faqData(),
+    faqEvents: {} as Record<number, FaqEvent[]>,
     calls: [] as Call[],
     /** replies for the next review POSTs, before any other check */
     replies: [] as Reply[],
@@ -156,6 +161,7 @@ export function fakeServer(account: FakeAccount = { username: 'bat', displayName
         return admin(path, method, body, json);
       }
 
+      if (path.startsWith('/api/review/faq')) return faq(path, method, body, json);
       const q = new URLSearchParams(path.split('?')[1] ?? '');
       if (path.startsWith('/api/review/queue')) {
         return json(200, ROWS.filter(r => !s.decided.has(r.rowId) && (!q.get('kind') || r.kind === q.get('kind'))));
@@ -195,6 +201,79 @@ export function fakeServer(account: FakeAccount = { username: 'bat', displayName
     },
   };
   type Json = (status: number, data?: unknown) => Response;
+
+  /** FaqController's rules, as far as the desk can meet them. */
+  function faq(path: string, method: string, body: Record<string, unknown> | null, json: Json): Response {
+    const route = path.split('?')[0];
+    const q = new URLSearchParams(path.split('?')[1] ?? '').get('q') ?? '';
+    const official = account.role === 'official';
+    const log = (f: Faq, event: string) => {
+      (s.faqEvents[f.id] ??= []).unshift({ id: Object.values(s.faqEvents).flat().length + 1, at: stamp(), faqId: f.id,
+        event, source: 'desk', actor: account.username, actorName: account.displayName, question: f.question,
+        wordings: f.wordings, answer: f.answer, chunkIds: f.chunkIds, status: f.status });
+    };
+    if (route === '/api/review/faq' && method === 'GET') return json(200, s.faqs);
+    if (route === '/api/review/faq/provisions') return json(200, q === 'none' ? [] : PROVISIONS);
+    if (route === '/api/review/faq/match') {
+      const near = (v: FaqView, similarity: number, codesAgree: boolean) => ({
+        faq: v, wording: v.faq!.question, similarity, codesAgree,
+        wouldServe: codesAgree && v.faq!.served && similarity >= 0.88 });
+      const approved = s.faqs.find(v => v.faq!.served)!;
+      const draft = s.faqs.find(v => v.faq!.status === 'draft')!;
+      const b = !/^C /.test(q);
+      return json(200, { searchedAs: q.replace(/^b /, 'Б '), minSimilarity: 0.88,
+                         nearest: [near(approved, 0.93, b), near(draft, 0.81, true)] });
+    }
+    if (route === '/api/review/faq' && method === 'POST') {
+      const f: Faq = { ...FAQ_BASE, id: 100 + s.faqs.length, question: String(body?.question),
+        wordings: (body?.wordings as string[]) ?? [], answer: String(body?.answer),
+        chunkIds: (body?.chunkIds as string[]) ?? [], writtenBy: account.username,
+        writtenByName: account.displayName, writtenAt: stamp() };
+      const v = { faq: f, provisions: PROVISIONS.filter(p => f.chunkIds!.includes(p.chunkId!)) };
+      s.faqs.unshift(v);
+      log(f, 'written');
+      return json(201, v);
+    }
+    const m = route.match(/^\/api\/review\/faq\/(\d+)(?:\/(approve|reopen|retire|history))?$/);
+    const v = m && s.faqs.find(x => x.faq!.id === Number(m[1]));
+    if (!m || !v) return json(404, { message: 'Хариулт олдсонгүй.' });
+    const f = v.faq!;
+    const stale = () => json(409, { message: FAQ_STALE });
+    if (m[2] === 'history') return json(200, s.faqEvents[f.id] ?? []);
+    if (!m[2] && method === 'PUT') {
+      if (body?.writtenAt !== f.writtenAt) return stale();
+      Object.assign(f, { question: String(body?.question), wordings: body?.wordings, answer: String(body?.answer),
+        chunkIds: body?.chunkIds, status: 'draft', writtenBy: account.username, writtenByName: account.displayName,
+        writtenAt: stamp(), approvedBy: null, approvedByName: null, approvedAt: null, served: false });
+      v.provisions = PROVISIONS.filter(p => f.chunkIds!.includes(p.chunkId!));
+      log(f, 'edited');
+      return json(200, v);
+    }
+    if (m[2] === 'approve') {
+      if (!official) return json(403, { message: 'Хариултыг зөвхөн албан тушаалтан баталж, цуцална.' });
+      if (f.writtenBy === account.username) return json(409, { message: FAQ_OWN });
+      if (f.status !== 'draft' || body?.writtenAt !== f.writtenAt) return stale();
+      Object.assign(f, { status: 'approved', approvedBy: account.username, approvedByName: account.displayName,
+        approvedAt: stamp(), served: true });
+      log(f, 'approved');
+      return json(200, v);
+    }
+    if (m[2] === 'reopen') {
+      if (f.status !== 'approved') return stale();
+      Object.assign(f, { status: 'draft', approvedBy: null, approvedByName: null, approvedAt: null, served: false });
+      log(f, 'reopened');
+      return json(200, v);
+    }
+    if (m[2] === 'retire') {
+      if (!official) return json(403, { message: 'Хариултыг зөвхөн албан тушаалтан баталж, цуцална.' });
+      if (f.status === 'retired') return stale();
+      Object.assign(f, { status: 'retired', retiredBy: account.username, retiredByName: account.displayName,
+        retiredAt: stamp(), served: false });
+      log(f, 'retired');
+      return json(200, v);
+    }
+    return json(404);
+  }
 
   function admin(path: string, method: string, body: Record<string, unknown> | null, json: Json): Response {
     const a = s.admin;
@@ -256,6 +335,44 @@ export function fakeServer(account: FakeAccount = { username: 'bat', displayName
   }
 
   return s;
+}
+
+export const FAQ_STALE = 'Энэ хариултыг өөр хэн нэгэн өөрчилсөн эсвэл төлөв нь өөрчлөгдсөн байна.';
+export const FAQ_OWN = 'Өөрийн бичсэн эсвэл сүүлд засварласан хариултыг өөрөө батлах боломжгүй.';
+
+let stamps = 0;
+/** A later time at each call: an edit's version changes, as written_at does. */
+const stamp = () => `2026-12-24T02:00:${String(++stamps % 60).padStart(2, '0')}.${String(stamps).padStart(3, '0')}+00:00`;
+
+export const PROVISIONS: FaqProvision[] = [
+  { chunkId: 'durem:2.1', lawId: 'durem', citation: 'Замын хөдөлгөөний дүрмийн 2.1', inForce: true,
+    text: '2.1. Тээврийн хэрэгслийг дараах ангилалд хуваана: “B” ангилал — суудлын автомашин…' },
+  { chunkId: 'zorchil:14.7:p5', lawId: 'zorchil', citation: '14.7 дугаар зүйлийн 5 дахь хэсэг', inForce: true,
+    text: '5.Согтууруулах ундаа хэрэглэсэн жолоочийг…' },
+];
+
+const FAQ_BASE: Faq = {
+  id: 0, question: '', wordings: [], answer: '', chunkIds: ['durem:2.1'], status: 'draft',
+  writtenBy: 'dev1', writtenByName: 'Хөгжүүлэгч', writtenAt: '2026-12-23T01:00:00.000+00:00',
+  approvedBy: null, approvedByName: null, approvedAt: null, retiredBy: null, retiredByName: null, retiredAt: null,
+  inForce: true, served: false,
+};
+
+/** A draft by dev1, one served, and one approved before the law it cites changed. */
+function faqData(): FaqView[] {
+  const view = (f: Partial<Faq>): FaqView => {
+    const faq = { ...FAQ_BASE, ...f };
+    return { faq, provisions: PROVISIONS.filter(p => faq.chunkIds!.includes(p.chunkId!)) };
+  };
+  return [
+    view({ id: 1, question: 'Б ангиллын үнэмлэхээр ямар машин жолоодох вэ?',
+           answer: 'Б ангиллаар суудлын автомашин жолоодно.' }),
+    view({ id: 2, question: 'Согтуу жолоодвол ямар шийтгэлтэй вэ?', wordings: ['Архи уугаад машин барьвал?'],
+           answer: 'Жолоодох эрхийг хасч, торгоно.', chunkIds: ['zorchil:14.7:p5'], status: 'approved',
+           approvedBy: 'off2', approvedByName: 'Оюун', approvedAt: '2026-12-23T03:00:00.000+00:00', served: true }),
+    view({ id: 3, question: 'Үнэмлэх хэдэн жил хүчинтэй вэ?', answer: 'Арван жил.', status: 'approved',
+           approvedBy: 'off2', approvedByName: 'Оюун', approvedAt: '2026-12-23T03:00:00.000+00:00', served: false }),
+  ];
 }
 
 export const QUESTIONS_TEXT: Record<number, string> = {

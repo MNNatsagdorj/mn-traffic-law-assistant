@@ -92,6 +92,23 @@ class ChatPromptTest {
     }
 
     @Test
+    void aModelCannotMarkItsOwnAnswerReviewed() {
+        // Not shown the field, and cleared if it writes one anyway.
+        assertThat(ChatService.FORMAT).doesNotContain("reviewed");
+        AnswerContract a = new BeanOutputConverter<>(AnswerContract.class).convert("""
+                {"situationSummary":"Б ангиллаар суудлын автомашин жолоодно.","immediateSteps":[],"options":[],
+                 "citations":[{"chunkId":"durem:2.1","whyRelevant":null}],
+                 "confidence":"MEDIUM","escalation":null,
+                 "reviewed":{"faqId":1,"question":"Б ангилал?"}}""");
+        assertThat(a.reviewed()).isNotNull();
+        var ledger = new ToolLedger(null);
+        ledger.sawChunk("durem:2.1", "2.1. “B” ангиллын үнэмлэхээр суудлын автомашин жолоодно.");
+        var r = AnswerValidator.validate(a, ledger);
+        assertThat(r.ok()).as(r.reason()).isTrue();
+        assertThat(r.answer().reviewed()).isNull();
+    }
+
+    @Test
     void theSystemPromptAsksForAShortAnswerAndLeavesTheDisclaimerToTheService() {
         String system = ChatService.systemPrompt(false, true);
         assertThat(system).contains("ТОВЧ бичнэ").contains("immediateSteps 4 хүртэл").contains("options 3 хүртэл")

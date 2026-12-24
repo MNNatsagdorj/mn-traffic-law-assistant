@@ -1039,6 +1039,576 @@
         "tags" : [ "review-controller" ]
       }
     },
+    "/api/review/faq" : {
+      "get" : {
+        "operationId" : "faqList",
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/FaqView"
+                  }
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      },
+      "post" : {
+        "operationId" : "faqWrite",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Draft"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FaqView"
+                }
+              }
+            },
+            "description" : "Created"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FaqView"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The embedding server does not answer"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/match" : {
+      "get" : {
+        "operationId" : "faqMatch",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "q",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MatchTest"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The embedding server does not answer"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/provisions" : {
+      "get" : {
+        "operationId" : "faqProvisions",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "q",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/Provision"
+                  }
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/{id}" : {
+      "put" : {
+        "operationId" : "faqEdit",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Edit"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FaqView"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such answer"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Changed by someone else since it was shown"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The embedding server does not answer"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/{id}/approve" : {
+      "post" : {
+        "operationId" : "faqApprove",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FaqView"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such answer"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not a draft, changed since it was shown, written by this account, or a provision is no longer in force"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/{id}/history" : {
+      "get" : {
+        "operationId" : "faqHistory",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/FaqEvent"
+                  }
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such answer"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/{id}/reopen" : {
+      "post" : {
+        "operationId" : "faqReopen",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FaqView"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such answer"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not approved"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
+    "/api/review/faq/{id}/retire" : {
+      "post" : {
+        "operationId" : "faqRetire",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The question, the answer or the provisions are not acceptable"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FaqView"
+                }
+              }
+            },
+            "description" : "Not signed in"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The account's role may not do this, or no CSRF token"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "No such answer"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Already retired"
+          }
+        },
+        "tags" : [ "faq-controller" ]
+      }
+    },
     "/api/review/history" : {
       "get" : {
         "operationId" : "history",
@@ -1548,11 +2118,18 @@
               "type" : "null"
             } ]
           },
+          "reviewed" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/Reviewed"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "situationSummary" : {
             "type" : [ "string", "null" ]
           }
         },
-        "required" : [ "citations", "confidence", "deadlines", "disclaimer", "escalation", "immediateSteps", "options", "penalty", "situationSummary" ]
+        "required" : [ "citations", "confidence", "deadlines", "disclaimer", "escalation", "immediateSteps", "options", "penalty", "reviewed", "situationSummary" ]
       },
       "ApiError" : {
         "type" : "object",
@@ -1562,6 +2139,15 @@
           }
         },
         "required" : [ "message" ]
+      },
+      "Approval" : {
+        "type" : "object",
+        "properties" : {
+          "writtenAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          }
+        }
       },
       "Chapter" : {
         "type" : "object",
@@ -1664,6 +2250,193 @@
           }
         },
         "required" : [ "rowId" ]
+      },
+      "Draft" : {
+        "type" : "object",
+        "properties" : {
+          "answer" : {
+            "type" : [ "string", "null" ]
+          },
+          "chunkIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "question" : {
+            "type" : [ "string", "null" ]
+          },
+          "wordings" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "Edit" : {
+        "type" : "object",
+        "properties" : {
+          "answer" : {
+            "type" : [ "string", "null" ]
+          },
+          "chunkIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "question" : {
+            "type" : [ "string", "null" ]
+          },
+          "wordings" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "writtenAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          }
+        }
+      },
+      "Faq" : {
+        "type" : "object",
+        "properties" : {
+          "answer" : {
+            "type" : [ "string", "null" ]
+          },
+          "approvedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "approvedBy" : {
+            "type" : [ "string", "null" ]
+          },
+          "approvedByName" : {
+            "type" : [ "string", "null" ]
+          },
+          "chunkIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "inForce" : {
+            "type" : "boolean"
+          },
+          "question" : {
+            "type" : [ "string", "null" ]
+          },
+          "retiredAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "retiredBy" : {
+            "type" : [ "string", "null" ]
+          },
+          "retiredByName" : {
+            "type" : [ "string", "null" ]
+          },
+          "served" : {
+            "type" : "boolean"
+          },
+          "status" : {
+            "type" : [ "string", "null" ]
+          },
+          "wordings" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "writtenAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "writtenBy" : {
+            "type" : [ "string", "null" ]
+          },
+          "writtenByName" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "answer", "approvedAt", "approvedBy", "approvedByName", "chunkIds", "id", "inForce", "question", "retiredAt", "retiredBy", "retiredByName", "served", "status", "wordings", "writtenAt", "writtenBy", "writtenByName" ]
+      },
+      "FaqEvent" : {
+        "type" : "object",
+        "properties" : {
+          "actor" : {
+            "type" : [ "string", "null" ]
+          },
+          "actorName" : {
+            "type" : [ "string", "null" ]
+          },
+          "answer" : {
+            "type" : [ "string", "null" ]
+          },
+          "at" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "chunkIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "event" : {
+            "type" : [ "string", "null" ]
+          },
+          "faqId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "question" : {
+            "type" : [ "string", "null" ]
+          },
+          "source" : {
+            "type" : [ "string", "null" ]
+          },
+          "status" : {
+            "type" : [ "string", "null" ]
+          },
+          "wordings" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "actor", "actorName", "answer", "at", "chunkIds", "event", "faqId", "id", "question", "source", "status", "wordings" ]
+      },
+      "FaqView" : {
+        "type" : "object",
+        "properties" : {
+          "faq" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/Faq"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "provisions" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Provision"
+            }
+          }
+        },
+        "required" : [ "faq", "provisions" ]
       },
       "FineArticle" : {
         "type" : "object",
@@ -1828,6 +2601,25 @@
         },
         "required" : [ "next", "otpauthUri", "secret" ]
       },
+      "MatchTest" : {
+        "type" : "object",
+        "properties" : {
+          "minSimilarity" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "nearest" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/Near"
+            }
+          },
+          "searchedAs" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "minSimilarity", "nearest", "searchedAs" ]
+      },
       "Me" : {
         "type" : "object",
         "properties" : {
@@ -1854,6 +2646,32 @@
           }
         },
         "required" : [ "authenticated", "csrfHeader", "csrfToken", "displayName", "role", "stage", "username" ]
+      },
+      "Near" : {
+        "type" : "object",
+        "properties" : {
+          "codesAgree" : {
+            "type" : "boolean"
+          },
+          "faq" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/FaqView"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "similarity" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "wording" : {
+            "type" : [ "string", "null" ]
+          },
+          "wouldServe" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "codesAgree", "faq", "similarity", "wording", "wouldServe" ]
       },
       "NewAccount" : {
         "type" : "object",
@@ -1987,6 +2805,27 @@
           }
         },
         "required" : [ "kind", "needsQa", "readyForOfficial", "rejected", "signedOff" ]
+      },
+      "Provision" : {
+        "type" : "object",
+        "properties" : {
+          "chunkId" : {
+            "type" : [ "string", "null" ]
+          },
+          "citation" : {
+            "type" : [ "string", "null" ]
+          },
+          "inForce" : {
+            "type" : "boolean"
+          },
+          "lawId" : {
+            "type" : [ "string", "null" ]
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "chunkId", "citation", "inForce", "lawId", "text" ]
       },
       "Question" : {
         "type" : "object",
@@ -2136,6 +2975,23 @@
           }
         },
         "required" : [ "accessId", "answer", "id", "question" ]
+      },
+      "Reviewed" : {
+        "type" : "object",
+        "properties" : {
+          "approvedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "faqId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "question" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "approvedAt", "faqId", "question" ]
       },
       "RuleBook" : {
         "type" : "object",

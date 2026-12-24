@@ -43,6 +43,14 @@ app:
     search-hits: 8       # hits per searchLaw (recall@5 0.727, @10 0.800: README)
     hit-chars: 1200      # characters kept of each hit
     article-chars: 0     # one getArticle, all its chunks together; 0 = the whole article
+  faq:
+    # Reviewed answers to frequent questions (011_faq.sql, FaqService): served
+    # in place of the model's when the question's embedding is at least this
+    # near one of the answer's wordings, and their licence categories and
+    # numbers agree. 0.88 is just above the nearest near miss measured with
+    # bge-m3 (0.866, "drunk driving, a second time" against "drunk driving"),
+    # README. Above 1: never served.
+    min-similarity: 0.88
   llm:
     # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
     # roughly doubles latency; ChatService strips a <think> block either way.

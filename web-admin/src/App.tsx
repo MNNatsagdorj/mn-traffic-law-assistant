@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { LoginPage } from './auth/LoginPage';
 import { homeOf } from './lib/roles';
 import { DeskPage } from './review/DeskPage';
+import { FaqPage } from './review/FaqPage';
 import { HistoryPage } from './review/HistoryPage';
 import { ReviewProvider } from './review/ReviewContext';
 import { ReviewLayout } from './review/ReviewLayout';
@@ -24,6 +25,7 @@ export function AppRoutes() {
         <Route element={<RequireStaff roles={REVIEWERS}><ReviewProvider><ReviewLayout /></ReviewProvider></RequireStaff>}>
           <Route path="/review" element={<DeskPage />} />
           <Route path="/review/history" element={<HistoryPage />} />
+          <Route path="/review/faq" element={<FaqPage />} />
         </Route>
         <Route element={<RequireStaff roles={SUPERADMIN}><AdminLayout /></RequireStaff>}>
           <Route path="/admin/accounts" element={<AccountsPage />} />

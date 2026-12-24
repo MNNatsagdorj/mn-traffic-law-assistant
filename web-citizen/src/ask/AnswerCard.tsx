@@ -67,6 +67,7 @@ export function AnswerCard({ answer }: { answer: Answer }) {
   return (
     <Card>
       <div className="p-4 space-y-5">
+        {answer.reviewed && <ReviewedNote reviewed={answer.reviewed} />}
         {summary && <p className="text-[16px] leading-[1.65] whitespace-pre-line break-words">{summary}</p>}
 
         {answer.confidence === 'LOW' && (
@@ -161,6 +162,32 @@ function Section({ title, note, children }: { title: string; note?: string; chil
       </div>
       {children}
     </section>
+  );
+}
+
+/**
+ * An answer staff wrote in advance and a second reviewer approved, served in
+ * place of the model's (FaqService). It answers the question it was written
+ * for, shown here so the reader can tell whether that is theirs: it was
+ * chosen because their question is close to it, not because it is the same.
+ */
+function ReviewedNote({ reviewed }: { reviewed: NonNullable<Answer['reviewed']> }) {
+  const question = text(reviewed.question);
+  const day = (reviewed.approvedAt ?? '').slice(0, 10);
+  return (
+    <div data-testid="reviewed" className="flex items-start gap-2.5 rounded-xl border border-line bg-surface px-3 py-2.5">
+      <ShieldIcon className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+      <div className="min-w-0 text-[14px] leading-[1.55]">
+        <p className="font-semibold">
+          Хянагдсан хариулт{day && <span className="font-normal text-muted"> · {day}</span>}
+        </p>
+        {question && <p className="break-words">«{question}»</p>}
+        <p className="text-muted">
+          Энэ асуултад ажилтан урьдчилан бичиж, өөр хянагч баталсан хариулт. Таны асуулт үүнээс өөр бол илүү
+          тодорхой бичээд дахин асууна уу.
+        </p>
+      </div>
+    </div>
   );
 }
 

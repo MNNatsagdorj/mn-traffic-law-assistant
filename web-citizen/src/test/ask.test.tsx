@@ -155,6 +155,7 @@ describe('asking', () => {
     open();
     await askFirst(user);
     const card = await answerWith(ANSWER);
+    expect(within(card).queryByTestId('reviewed')).toBeNull();
 
     const steps = within(card).getAllByRole('listitem').filter(li => li.closest('ol'));
     expect(steps.map(li => li.textContent)).toEqual(['1Шийтгэлийн хуудсаа авч, огноог нь шалгана.', '2Торгуулиа хугацаанд нь төлнө.']);
@@ -252,6 +253,25 @@ describe('asking', () => {
     await user.click(screen.getAllByRole('link', { name: 'Асуух' })[0]);
     expect(screen.getByText('Маргааш бороо орох уу?')).toBeInTheDocument();
     expect(screen.getByTestId('answer')).toHaveTextContent(REFUSAL.situationSummary!);
+  });
+
+  it('labels an answer staff wrote and a second reviewer approved, with the question it was written for', async () => {
+    const user = userEvent.setup();
+    open();
+    await askFirst(user, 'b angilal ymar mashin unaj boloh ve');
+    const card = await answerWith({
+      ...ANSWER, immediateSteps: [], options: [], penalty: null, deadlines: [], escalation: null,
+      situationSummary: 'Б ангиллаар суудлын автомашин жолоодно.',
+      reviewed: { faqId: 4, question: 'Б ангиллын үнэмлэхээр ямар машин жолоодох вэ?',
+                  approvedAt: '2026-12-24T09:00:00.000+08:00' },
+    });
+    const note = within(card).getByTestId('reviewed');
+    expect(note).toHaveTextContent('Хянагдсан хариулт · 2026-12-24');
+    // The question it answers, so the reader can tell whether it is theirs.
+    expect(note).toHaveTextContent('«Б ангиллын үнэмлэхээр ямар машин жолоодох вэ?»');
+    expect(note).toHaveTextContent('Таны асуулт үүнээс өөр бол');
+    expect(card).toHaveTextContent('Б ангиллаар суудлын автомашин жолоодно.');
+    expect(within(card).getAllByTestId('citation').length).toBeGreaterThan(0);
   });
 
   it('treats an answer with no provision behind it as a refusal, whatever it claims', async () => {

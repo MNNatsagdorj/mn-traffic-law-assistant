@@ -101,6 +101,32 @@ public class LatinMongolian {
         return out.toString();
     }
 
+    /**
+     * A question as it is searched, and as it is matched against the
+     * reviewed answers (FaqService): in Cyrillic ({@link #toCyrillic}) and
+     * starting with a capital ({@link #capitalized}).
+     */
+    public String asSearched(String question) {
+        return capitalized(toCyrillic(question));
+    }
+
+    /**
+     * The text starting with a capital, as written text does. The embedding
+     * model tells "торгуулийг" from "Торгуулийг": twelve questions typed in
+     * lower case found 45 of the 60 provisions the same questions found with
+     * their capital, and another first one for two of them (2026-12-24).
+     */
+    public static String capitalized(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isLetter(c)) {
+                return Character.isUpperCase(c) ? text
+                        : text.substring(0, i) + Character.toUpperCase(c) + text.substring(i + 1);
+            }
+        }
+        return text;
+    }
+
     private static String capital(String word) {
         return word.isEmpty() ? word : Character.toUpperCase(word.charAt(0)) + word.substring(1);
     }

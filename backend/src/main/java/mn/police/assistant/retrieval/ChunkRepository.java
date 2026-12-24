@@ -34,6 +34,24 @@ public class ChunkRepository {
                 .list();
     }
 
+    /**
+     * These chunks, those of them in force, in the order of {@code ids}: what
+     * a reviewed answer cites (FaqService), and what staff pick for one.
+     */
+    public List<Chunk> inForce(List<String> ids) {
+        if (ids.isEmpty()) return List.of();
+        return jdbc.sql("""
+                SELECT chunk_id, law_id, article, part, heading_path, text,
+                       last_amended_year, 1.0 AS score
+                FROM chunk
+                WHERE chunk_id = ANY(:ids) AND in_force_to IS NULL
+                ORDER BY array_position(CAST(:ids AS text[]), chunk_id)
+                """)
+                .param("ids", ids.toArray(new String[0]))
+                .query(Chunk.class)
+                .list();
+    }
+
     /** The parts of one article, in the order they are printed. */
     public List<Chunk> article(String lawId, String article) {
         // part is TEXT ('1', '2', ... '12'); order it numerically so part 10

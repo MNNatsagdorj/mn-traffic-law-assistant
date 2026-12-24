@@ -114,9 +114,12 @@ public final class AnswerValidator {
             options.add(o);
         }
 
+        // Reviewed is for an answer an official approved (FaqService): a model
+        // that writes one has not been reviewed by anyone.
         AnswerContract served = a.withSanctions(penaltyFor(citations, ledger), deadlinesFor(options, ledger))
                 .withCitations(List.copyOf(citations))
-                .withOptions(a.options() == null ? null : List.copyOf(options));
+                .withOptions(a.options() == null ? null : List.copyOf(options))
+                .withReviewed(null);
 
         String prose = proseFigures(served, ledger);
         if (prose != null) return Result.fail(prose);
@@ -242,7 +245,7 @@ public final class AnswerValidator {
      * out: the citation's label already names the article. Null when no text
      * was returned for the chunk.
      */
-    static String opening(String text) {
+    public static String opening(String text) {
         if (text == null || text.isBlank()) return null;
         String body = text.strip();
         int nl = body.indexOf('\n');

@@ -46,6 +46,7 @@ export const ANSWER: Answer = {
   confidence: 'HIGH',
   escalation: 'Замын цагдаагийн хэлтэст хандана уу.',
   disclaimer: DISCLAIMER,
+  reviewed: null,
   grounded: true,
 };
 
@@ -70,6 +71,7 @@ export const REFUSAL: Answer = {
   confidence: 'INSUFFICIENT',
   escalation: 'Замын цагдаагийн байгууллагад шууд хандана уу.',
   disclaimer: DISCLAIMER,
+  reviewed: null,
   grounded: false,
 };
 

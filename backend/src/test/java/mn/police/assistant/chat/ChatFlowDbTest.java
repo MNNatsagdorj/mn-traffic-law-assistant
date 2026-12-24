@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import mn.police.assistant.chat.AnswerContract.Confidence;
+import mn.police.assistant.faq.FaqService;
 import mn.police.assistant.pii.PiiCipher;
 import mn.police.assistant.retrieval.EmbeddingClient;
 import mn.police.assistant.tools.LawTools;
@@ -84,6 +85,10 @@ class ChatFlowDbTest {
 
     @MockitoBean
     EmbeddingClient embeddings;
+
+    /** No reviewed answer unless a test sets one (FaqDbTest tests them): empty by default. */
+    @MockitoBean
+    FaqService faqs;
 
     @Autowired
     ChatService chat;
@@ -341,6 +346,34 @@ class ChatFlowDbTest {
         // Why, as the validator put it: kept in the clear, for the admin site.
         assertThat(refused.get("refusal_reason")).isEqualTo("citation to a chunk no tool returned: zorchil:14.8");
         assertThat(refused.get("client_hash")).as("no address outside a request").isNull();
+    }
+
+    @Test
+    void aReviewedAnswerIsServedAtOnceWithoutTheSearchOrTheModel() {
+        var reviewed = new AnswerContract("Б ангиллын үнэмлэхээр суудлын автомашин жолоодно.",
+                List.of(), List.of(), null, List.of(),
+                List.of(new AnswerContract.Citation("durem:2.1", "durem", "2.1", null, "2.1. …", null)),
+                Confidence.HIGH, null, LawTools.DISCLAIMER_MN,
+                new AnswerContract.Reviewed(77, "Б ангиллын үнэмлэхээр юу жолоодох вэ?",
+                        java.time.OffsetDateTime.parse("2026-12-24T09:00:00+08:00")));
+        when(faqs.answer(anyString())).thenReturn(java.util.Optional.of(
+                new FaqService.Served(reviewed, 77, 0.95, List.of("durem:2.1"))));
+        int before = logged().size();
+
+        var sse = http.postForEntity("/api/chat/stream",
+                new HttpEntity<>(Map.of("text", "B ангиллын үнэмлэхээр юу жолоодох вэ?"), jsonHeaders()), String.class);
+
+        assertThat(requests).as("no model").isEmpty();
+        // Nothing to wait for: no steps, nothing found, the answer.
+        assertThat(sse.getBody()).doesNotContain("event:progress").doesNotContain("event:found")
+                .contains("event:answer").contains("\"reviewed\":{\"faqId\":77");
+        List<Map<String, Object>> rows = logged();
+        assertThat(rows).hasSize(before + 1);
+        Map<String, Object> row = rows.get(rows.size() - 1);
+        assertThat(row.get("model")).isEqualTo("faq:77");
+        assertThat(row.get("refused")).isEqualTo(false);
+        assertThat(row.get("confidence")).isEqualTo("HIGH");
+        assertThat(row.get("cited_ids").toString()).contains("durem:2.1");
     }
 
     static HttpHeaders jsonHeaders() {

@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useLocation } from 'react-router';
 import type { Kind, Progress } from '../api/client';
 import { stageLabel, useAuth } from '../auth/AuthProvider';
 import { AccountMenu } from '../ui/AccountMenu';
@@ -6,11 +6,13 @@ import { Brand } from '../ui/Brand';
 import { SkipLink, useMain } from '../ui/SkipLink';
 import { useReview } from './ReviewContext';
 
-/** Header, tabs and the type filter around the desk and the history list. */
+/** Header, tabs and the type filter around the desk, the history list and the frequent questions. */
 export function ReviewLayout() {
   const { me } = useAuth();
   const { kind, setKind } = useReview();
   const main = useMain();
+  // Frequent questions are not of either kind.
+  const kinds = !useLocation().pathname.startsWith('/review/faq');
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-ink font-sans">
@@ -26,12 +28,13 @@ export function ReviewLayout() {
         <nav aria-label="Үндсэн цэс" className="flex items-center gap-6 px-4 sm:px-6 border-t border-line/70">
           <Tab to="/review" end>Хянах</Tab>
           <Tab to="/review/history">Түүх</Tab>
-          <select aria-label="Төрөл" value={kind} onChange={e => setKind(e.target.value as Kind | '')}
+          <Tab to="/review/faq">Түгээмэл асуулт</Tab>
+          {kinds && <select aria-label="Төрөл" value={kind} onChange={e => setKind(e.target.value as Kind | '')}
                   className="ml-auto my-1.5 h-8 px-2 rounded-lg border border-field bg-surface text-[13px]">
             <option value="">Бүгд</option>
             <option value="deadline">Хугацаа</option>
             <option value="penalty">Торгууль</option>
-          </select>
+          </select>}
         </nav>
       </header>
       <main id="main" ref={main} tabIndex={-1} className="flex-1 flex flex-col min-h-0">
