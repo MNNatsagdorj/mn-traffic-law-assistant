@@ -27,8 +27,7 @@ import java.util.stream.Stream;
  *
  * <ul>
  *   <li>Every cited chunk, and every chunk an option cites, was returned by a
- *       tool in this request, and a deadline an option links was returned by
- *       getDeadlines.</li>
+ *       tool in this request.</li>
  *   <li>A money or duration figure in the prose fields (summary, steps,
  *       option text and cost, escalation, a citation's "why relevant") is one
  *       a tool returned, whether it is written in digits ("400 нэгж") or in
@@ -58,6 +57,10 @@ import java.util.stream.Stream;
  *       and cut when it is long ({@link #relevance}).</li>
  * </ul>
  *
+ * <p>An option's link to a deadline no tool returned is dropped too: the
+ * option then links none. The deadlines shown are the service's, so a link
+ * that is dropped shows nothing in their place.
+ *
  * <p>The penalty and the deadlines are not the model's at all: they are
  * chosen from what calculatePenalty and getDeadlines returned
  * ({@link #penaltyFor}, {@link #deadlinesFor}), and whatever the model wrote
@@ -86,8 +89,32 @@ public final class AnswerValidator {
                     + "(долоо\\s+хоног|хоног|өдөр|өдр|сар|жил)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+    /**
+     * The tools' names, as the rules in the system prompt write them. No
+     * answer to a citizen has a use for one: a step or an option that holds
+     * one is the rules copied out.
+     */
+    private static final Pattern TOOL_NAME = Pattern.compile(
+            "searchLaw|getArticle|calculatePenalty|getDeadlines|getProcedure|escalateToHuman");
+
     public static Result validate(AnswerContract a, ToolLedger ledger) {
+        return validate(a, ledger, null);
+    }
+
+    /**
+     * As {@link #validate(AnswerContract, ToolLedger)}, for this question:
+     * the summary, the steps and the options that are the question, the
+     * rules copied out or one written before are dropped
+     * ({@link #withoutCopies}), and an answer with nothing left to say,
+     * from the model or the tools, is refused.
+     */
+    public static Result validate(AnswerContract a, ToolLedger ledger, String question) {
         if (a == null) return Result.fail("unparseable model output");
+        // Seen on the GPU (2026-12-24): the question as the summary, the
+        // rules as the steps ("Хугацааг getDeadlines-аас авна.") and the same
+        // option three times, served with confidence HIGH. It cited the
+        // right provision, and its words said nothing.
+        a = withoutCopies(a, question);
         if (!a.isGrounded()) return Result.fail("no citation or confidence INSUFFICIENT");
         if (a.hasUncitedOptions()) return Result.fail("option without citation");
 
@@ -108,18 +135,24 @@ public final class AnswerValidator {
                     return Result.fail("option cites a chunk no tool returned: " + id);
                 }
             }
-            if (o.deadlineId() != null && !ledger.knowsDeadline(o.deadlineId())) {
-                return Result.fail("option links an unknown deadline: " + o.deadlineId());
-            }
+            // Dropped, not refused. The 4B numbered its options there (1, 2,
+            // 3) without calling getDeadlines, and the whole answer was
+            // refused for it: 4 of the 11 refusals on the GPU (qa_log,
+            // 2026-12-24). The link only picks which of the deadlines the
+            // tools returned is shown (deadlinesFor), so one to none of them
+            // shows nothing, and a duration the model wrote in the prose is
+            // still checked against the tools (proseFigures).
+            if (o.deadlineId() != null && !ledger.knowsDeadline(o.deadlineId())) o = o.withoutDeadline();
             options.add(o);
         }
 
         // Reviewed is for an answer an official approved (FaqService): a model
         // that writes one has not been reviewed by anyone.
-        AnswerContract served = a.withSanctions(penaltyFor(citations, ledger), deadlinesFor(options, ledger))
+        AnswerContract served = a.withSanctions(penaltyFor(citations, ledger), deadlinesFor(options, citations, ledger))
                 .withCitations(List.copyOf(citations))
                 .withOptions(a.options() == null ? null : List.copyOf(options))
                 .withReviewed(null);
+        if (saysNothing(served)) return Result.fail("the answer only restates the question");
 
         String prose = proseFigures(served, ledger);
         if (prose != null) return Result.fail(prose);
@@ -128,6 +161,78 @@ public final class AnswerValidator {
             if (drift != null) return Result.fail("not Mongolian: " + drift);
         }
         return new Result(served, null);
+    }
+
+    /**
+     * The answer less what is not the model's own words about this question:
+     * a summary, an escalation, a step or an option that is the question
+     * itself, the rules copied out (a tool's name in it) or a word of the
+     * schema's (an escalation of "INSUFFICIENT", "NO" or "MÉDIO",
+     * 2026-12-24), and a step or an option written before. Repairs, not
+     * refusals: what is left is
+     * still checked as any answer is, and an option dropped takes nothing
+     * with it that is not shown elsewhere (the deadlines and the penalty are
+     * the service's).
+     */
+    static AnswerContract withoutCopies(AnswerContract a, String question) {
+        String asked = question == null ? null : plain(question);
+        // The page then opens with the steps, or what the tools returned.
+        // For something that happened the summary is meant to restate it
+        // (AnswerContract), but in the model's own words: the question word
+        // for word tells the reader nothing about whether it was understood.
+        String summary = notTheModels(a.situationSummary(), asked) ? null : a.situationSummary();
+        String escalation = notTheModels(a.escalation(), asked) ? null : a.escalation();
+        Set<String> written = new HashSet<>();
+        List<String> steps = a.immediateSteps() == null ? null : new ArrayList<>();
+        for (String s : nullSafe(a.immediateSteps())) {
+            if (!plain(s).isEmpty() && !notTheModels(s, asked) && written.add(plain(s))) steps.add(s);
+        }
+        List<Option> options = a.options() == null ? null : new ArrayList<>();
+        Set<String> offered = new HashSet<>();
+        for (Option o : nullSafe(a.options())) {
+            boolean copiedOut = Stream.of(o.labelMn(), o.descriptionMn(), o.costMn())
+                    .anyMatch(t -> notTheModels(t, asked));
+            if (!copiedOut && offered.add(plain(o.labelMn()) + "|" + plain(o.descriptionMn()))) options.add(o);
+        }
+        return new AnswerContract(summary, steps, options, a.penalty(), a.deadlines(),
+                a.citations(), a.confidence(), escalation, a.disclaimer(), a.reviewed());
+    }
+
+    /**
+     * No summary, step or option left, and no penalty or deadline from the
+     * tools: the citations alone, which the reader was shown already (the
+     * search with the question, ChatService.conversation).
+     */
+    private static boolean saysNothing(AnswerContract a) {
+        return plain(a.situationSummary()).isEmpty() && nullSafe(a.immediateSteps()).isEmpty()
+                && nullSafe(a.options()).isEmpty() && a.penalty() == null && nullSafe(a.deadlines()).isEmpty();
+    }
+
+    /**
+     * Some text, but the question, a text with a tool's name in it, or a
+     * word or two with no Cyrillic letter (a value of the schema's, not a
+     * sentence); false for none at all. A sentence in another language is
+     * not dropped here: ScriptGuard refuses the answer for it. Not any
+     * sentence of the rules: some are what the model is told to tell the
+     * reader (rule 10, get medical and police help first; rule 4, ask the
+     * office when the clock starts), and the words of those are an answer's.
+     */
+    private static boolean notTheModels(String text, String asked) {
+        String p = plain(text);
+        if (p.isEmpty()) return false;
+        boolean token = p.split(" ").length <= 2
+                && text.codePoints().noneMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.CYRILLIC);
+        return token || p.equals(asked) || TOOL_NAME.matcher(text).find();
+    }
+
+    /**
+     * The text in lower case, its letters and digits only, one space between
+     * words: what two texts that say the same in the same words have in
+     * common, whatever their punctuation, case and line breaks.
+     */
+    static String plain(String text) {
+        if (text == null) return "";
+        return text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
 
     /**
@@ -151,18 +256,28 @@ public final class AnswerValidator {
     /**
      * The getDeadlines results the answer shows: those its options link, in
      * their order, then, for each call none of whose deadlines is linked,
-     * that call's first, which is its shortest window
+     * the first of that call's set by a provision the answer cites, else the
+     * call's first, which is its shortest window
      * (ProcedureRepository.deadlines): someone who asked only about the fine
      * still needs to know the appeal window. A call for "other" is shown only
      * through its links: that kind holds everything that has no kind of its
      * own, and its shortest window says nothing about the question.
+     *
+     * <p>A cited provision's first: getDeadlines("appeal") serves the
+     * complaint to a prosecutor (Зөрчил шалган шийдвэрлэх тухай хууль 1.12)
+     * ahead of the appeal against a penalty (7.7), both five working days,
+     * and the deadline names the provision it was read from.
      */
-    static List<Deadline> deadlinesFor(List<Option> options, ToolLedger ledger) {
+    static List<Deadline> deadlinesFor(List<Option> options, List<Citation> cited, ToolLedger ledger) {
         Set<Deadline> out = new LinkedHashSet<>();
         for (Option o : options) ledger.deadline(o.deadlineId()).ifPresent(out::add);
+        Set<String> citedIds = new HashSet<>();
+        cited.forEach(c -> citedIds.add(c.chunkId()));
+        options.forEach(o -> citedIds.addAll(o.citationChunkIds()));
         for (List<Deadline> call : ledger.deadlineCalls()) {
             if (call.isEmpty() || "other".equals(call.get(0).kind())) continue;
-            if (call.stream().noneMatch(out::contains)) out.add(call.get(0));
+            if (call.stream().anyMatch(out::contains)) continue;
+            out.add(call.stream().filter(d -> citedIds.contains(d.chunkId())).findFirst().orElse(call.get(0)));
         }
         return List.copyOf(out);
     }

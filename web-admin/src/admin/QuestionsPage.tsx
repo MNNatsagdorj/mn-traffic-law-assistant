@@ -26,7 +26,9 @@ const REFUSALS: [prefix: string, label: string][] = [
   ['option without citation', 'Эх заалтгүй сонголт'],
   ['citation to a chunk no tool returned', 'Хайлтад гараагүй заалтыг иш татсан'],
   ['option cites a chunk no tool returned', 'Сонголт нь хайлтад гараагүй заалтыг иш татсан'],
+  // Not refused since 2026-12-24 (the link is dropped); older rows still say so.
   ['option links an unknown deadline', 'Сонголт нь байхгүй хугацаатай холбогдсон'],
+  ['the answer only restates the question', 'Асуултыг давтахаас өөр юу ч хэлээгүй'],
   ['figure in text not returned by calculatePenalty', 'Торгуулийн хэрэгслээс ирээгүй дүн бичсэн'],
   ['duration in text not returned by a tool', 'Хэрэгслээс ирээгүй хугацаа бичсэн'],
   ['not Mongolian', 'Монгол бус хэл холилдсон'],

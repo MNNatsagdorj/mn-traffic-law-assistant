@@ -108,6 +108,23 @@ class ToolsDbTest {
     }
 
     @Test
+    void theKindsOfDeadlineAProvisionSetsLeaveOutOtherAndTheCivilCode() {
+        ProcedureTools tools = new ProcedureTools(new ProcedureRepository(jdbc), false);
+        // 7.7, the appeal against a penalty, sets one; 1.12 sets an appeal and
+        // a window of kind "other"; 13.3 one of "other" only.
+        assertThat(tools.kindsIn(List.of("zorchil_shalgan:7.7", "zorchil_shalgan:1.12", "zorchil:13.3")))
+                .containsExactly("appeal");
+        assertThat(tools.kindsIn(List.of("zorchil:13.3"))).isEmpty();
+        // The civil code's appeal windows are not the traffic path (as getDeadlines without a law).
+        String civil = jdbc.sql("SELECT chunk_id FROM deadline WHERE law_id = 'irgenii_heregt' AND kind = 'appeal' LIMIT 1")
+                .query(String.class).single();
+        assertThat(tools.kindsIn(List.of(civil))).isEmpty();
+        assertThat(tools.kindsIn(List.of())).isEmpty();
+        assertThat(new ProcedureTools(new ProcedureRepository(jdbc), true).kindsIn(List.of("zorchil_shalgan:7.7")))
+                .as("gate on, nothing signed off").isEmpty();
+    }
+
+    @Test
     void reviewDeskShowsTheSanctionsTheOfficialSignsOff() {
         var developer = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                 .authenticated("dev", null, List.of(

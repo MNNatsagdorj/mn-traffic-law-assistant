@@ -619,8 +619,10 @@ Faster is not better here. On Ollama, after a search, the 4B wrote its answer
 at once in 20 of 20 samples (two questions) and never called
 `calculatePenalty` or `getDeadlines`; the same requests on llama.cpp called a
 tool 96–99% of the time. Why is not known (the two servers' chat templates
-differ). So answers on this profile rarely carry a computed fine or an appeal
-window, and the 4B's answers are often wrong (items 32 and 33). Use it for speed of
+differ). So answers on this profile rarely carry a computed fine, and the
+4B's answers are often wrong (items 32 and 33). The deadlines of the
+provisions the service's own search found are looked up by the service
+before the model's turn, on every profile (item 38). Use it for speed of
 iteration on the chain, not to judge answers.
 
 ---
@@ -989,9 +991,11 @@ none when no cited provision has one: a range under an answer that does not
 cite its article would have nothing to be read against. The deadlines are
 those the options link by id, then, of each `getDeadlines` call none of whose
 results is linked, the first, its shortest window (not for the kind "other",
-which holds everything without a kind of its own). `AnswerValidator` refuses
-the answer if it cites a chunk no tool returned, links a deadline no tool
-returned, or if the prose mentions a ₮ / нэгж amount or a day/month/year
+which holds everything without a kind of its own); of a call's, one set by a
+provision the answer cites comes before its shortest. An option's link to a
+deadline no tool returned is dropped, not refused (item 38). `AnswerValidator`
+refuses the answer if it cites a chunk no tool returned, or if the prose
+mentions a ₮ / нэгж amount or a day/month/year
 duration that no tool returned, in digits ("400 нэгж") or written out as the
 law writes it ("дөрвөн зуун нэгж"). Asked to copy the tools' values, the 4B
 wrote penalty blocks of zeros and "deadlines" of 50,000 төгрөг, and was
@@ -1675,6 +1679,56 @@ the penalty parser.
     can neither see nor set `reviewed`), the admin site's tests (writing,
     approving one's own and another's, a refusal, a changed law, editing,
     the tester) and the citizen site's (the label).
+38. **Asked how long one has to appeal a fine, the 4B was refused, or
+    answered nothing.** Of eleven questions on the GPU, ten were refused:
+    six cut at the token limit, four for an option linked to a deadline no
+    tool returned (`qa_log`). The 4B had numbered its options 1, 2, 3 in
+    `deadlineId` without calling `getDeadlines`, which it never calls on
+    Ollama (item 34); and when it wrote the window it had read in the law
+    ("ажлын 5 өдрийн дотор", Зөрчил шалган шийдвэрлэх тухай хууль 7.7), that
+    was refused too, a duration no tool had returned. What it did serve
+    restated the question as the summary, copied the rules as steps
+    ("Хугацааг getDeadlines-аас авна.") and gave one option three times,
+    with confidence HIGH. Now:
+    - a link to a deadline no tool returned is dropped, not refused: the
+      deadlines shown are the service's, and a duration in the prose is
+      still checked against the tools;
+    - after its search with the question, the service calls `getDeadlines`
+      itself for each kind of deadline (but "other") the provisions found
+      set, in the traffic laws and under the review gate, as `getDeadlines`
+      does without a law id, and hands the model the calls and their
+      results as its own. Shown when nothing is linked: of a call's
+      deadlines, one set by a provision the answer cites, else its
+      shortest;
+    - a summary, an escalation, a step or an option that is the question
+      word for word, holds a tool's name, or is a word or two of no
+      Cyrillic letter ("INSUFFICIENT", "MÉDIO" as an escalation) is
+      dropped, and so is a step or an option written twice; an answer left
+      with no summary, step, option, penalty or deadline is refused ("the
+      answer only restates the question", shown in the admin site).
+
+    Measured on Ollama, one run each, the format's names as they are and
+    with `situationSummary` shown to the model as `answer`:
+
+    | Question | Before | After | `answer` |
+    |---|---|---|---|
+    | Appeal window for a fine | served, said nothing | served: 5 days, the 5-working-day deadline linked by its id | cut |
+    | B licence, Cyrillic | served, the question as summary | served: B right, A and C listed with it | cut |
+    | B licence, Latin letters | served, "see 2.1" | served: "a B licence holder may ride an A motorcycle", wrong | cut |
+    | Drunk driving | cut | — | — |
+    | Accident | cut | — | — |
+
+    So the names stay. The cut answers had copied whole provisions (some
+    300 characters each) into option texts, costs, steps and "why
+    relevant", 2,500–2,900 characters, at about 1.8 characters a token.
+    `presence_penalty` 1.5, which Qwen's card offers against repetition
+    and Ollama applies (same output twice at temperature 0, another with
+    it), cut neither, and wrote a Portuguese escalation; it is not set.
+    Checked: `AnswerValidatorTest` (the link dropped, a duration still
+    refused, what is dropped and what is kept, with and without the
+    question), `ChatFlowDbTest` (the deadline calls before the model's
+    turn, none for drunk driving), `ToolsDbTest` (the kinds a provision
+    sets, not "other", not the civil code, none under the gate).
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -1692,7 +1746,10 @@ not мартсан). The reviewed answers' threshold rests on twelve paraphrases
 written for the test, not on real questions, and a meaning carried by a
 word rather than a letter or a digit ("хоёр дахь удаа", a second time) is
 not compared: write the other wordings, and try them with Турших. No
-reviewed answer has been written yet.
+reviewed answer has been written yet. On Ollama an answer that copies
+provisions out is still cut at the token limit (item 38), and the 4B's
+reading of Дүрэм 2.1 is often wrong: the licence questions want a reviewed
+answer.
 
 ## Version notes
 

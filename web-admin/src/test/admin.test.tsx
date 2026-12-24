@@ -207,6 +207,8 @@ describe('the question log', () => {
     expect(refusal('figure in text not returned by calculatePenalty: 50 000 төгрөг'))
       .toEqual({ label: 'Торгуулийн хэрэгслээс ирээгүй дүн бичсэн', detail: '50 000 төгрөг' });
     expect(refusal('not Mongolian: Russian words').label).toBe('Монгол бус хэл холилдсон');
+    expect(refusal('the answer only restates the question'))
+      .toEqual({ label: 'Асуултыг давтахаас өөр юу ч хэлээгүй', detail: null });
     expect(refusal('something new')).toEqual({ label: 'something new', detail: null });
   });
 

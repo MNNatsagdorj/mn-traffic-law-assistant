@@ -127,9 +127,12 @@ public record AnswerContract(
          * null: a link to no deadline, not one to an unknown one.
          */
         public Option withNoDeadlineAsNull() {
-            return deadlineId != null && deadlineId < 1
-                    ? new Option(labelMn, descriptionMn, costMn, null, citationChunkIds)
-                    : this;
+            return deadlineId != null && deadlineId < 1 ? withoutDeadline() : this;
+        }
+
+        /** The option linked to no deadline. */
+        public Option withoutDeadline() {
+            return new Option(labelMn, descriptionMn, costMn, null, citationChunkIds);
         }
     }
 

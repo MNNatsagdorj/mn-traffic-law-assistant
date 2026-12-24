@@ -28,6 +28,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
 import java.lang.reflect.RecordComponent;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -134,6 +135,7 @@ public class ChatService {
 
     private final ChatClient client;
     private final LawTools lawTools;
+    private final ProcedureTools procedureTools;
     private final LatinMongolian latin;
     private final QaLogWriter qaLog;
     private final ModelGate gate;
@@ -146,6 +148,7 @@ public class ChatService {
                        @Value("${app.branding.official:false}") boolean official,
                        @Value("${app.llm.disable-thinking:true}") boolean disableThinking) {
         this.lawTools = lawTools;
+        this.procedureTools = procedureTools;
         this.latin = latin;
         this.qaLog = qaLog;
         this.gate = gate;
@@ -370,7 +373,7 @@ public class ChatService {
         // parse, because the part that would have followed is unknown.
         AnswerValidator.Result r = cutShort(g)
                 ? AnswerValidator.Result.fail("answer cut at the token limit")
-                : AnswerValidator.validate(parse(raw), ledger);
+                : AnswerValidator.validate(parse(raw), ledger, question);
         AnswerContract served;
         if (!r.ok()) {
             // The reason is safe to log: it holds figures and chunk ids, never
@@ -398,6 +401,9 @@ public class ChatService {
     /** The id of the search the service runs with the question itself (conversation). */
     static final String QUESTION_SEARCH = "search_question";
 
+    /** The ids of its getDeadlines calls for what that search found, the kind after it. */
+    static final String FOUND_DEADLINES = "deadlines_found_";
+
     /**
      * The question, then a searchLaw call with the question itself as the
      * query and what it returned, as if the model had made it. The model goes
@@ -419,27 +425,49 @@ public class ChatService {
      * Or it did not search at all: it wrote the search as the answer, or
      * answered at once. And the model's first turn was 15 to 25 seconds of
      * writing a query.
+     *
+     * <p>Then, for each kind of deadline the provisions found set (an appeal,
+     * paying a fine; {@link ProcedureTools#kindsIn}), a getDeadlines call for
+     * that kind and what it returned, as if the model had made those too. On
+     * Ollama the 4B never called getDeadlines (README, "A model on a small
+     * graphics card"), so asked how long one has to appeal a fine, it had no
+     * deadline to give: it could not write the five working days the
+     * provision it cited sets, since a duration no tool returned is refused.
+     * The deadlines come from the table, as when the model asks for them.
      */
     List<Message> conversation(String question, ToolLedger ledger, Consumer<List<LawTools.SearchHit>> found) {
         UserMessage asked = new UserMessage(question);
+        ToolContext context = new ToolContext(Map.of(ToolLedger.KEY, ledger));
         String query;
         List<LawTools.SearchHit> hits;
         try {
             query = latin.asSearched(question);
-            hits = lawTools.searchLaw(query, null, new ToolContext(Map.of(ToolLedger.KEY, ledger)));
+            hits = lawTools.searchLaw(query, null, context);
         } catch (RuntimeException e) {
             log.warn("search with the question failed: {}", e.getClass().getSimpleName());
             return List.of(asked);
         }
         if (!hits.isEmpty()) found.accept(hits);
-        AssistantMessage call = AssistantMessage.builder().content("")
-                .toolCalls(List.of(new AssistantMessage.ToolCall(QUESTION_SEARCH, "function", "searchLaw",
-                        JsonParser.toJson(Map.of("query", query)))))
-                .build();
-        ToolResponseMessage result = ToolResponseMessage.builder()
-                .responses(List.of(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw",
-                        JsonParser.toJson(hits))))
-                .build();
+        List<AssistantMessage.ToolCall> calls = new ArrayList<>();
+        List<ToolResponseMessage.ToolResponse> results = new ArrayList<>();
+        calls.add(new AssistantMessage.ToolCall(QUESTION_SEARCH, "function", "searchLaw",
+                JsonParser.toJson(Map.of("query", query))));
+        results.add(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw", JsonParser.toJson(hits)));
+        try {
+            for (String kind : procedureTools.kindsIn(hits.stream().map(LawTools.SearchHit::chunkId).toList())) {
+                List<AnswerContract.Deadline> deadlines = procedureTools.getDeadlines(kind, null, context);
+                calls.add(new AssistantMessage.ToolCall(FOUND_DEADLINES + kind, "function", "getDeadlines",
+                        JsonParser.toJson(Map.of("kind", kind))));
+                results.add(new ToolResponseMessage.ToolResponse(FOUND_DEADLINES + kind, "getDeadlines",
+                        JsonParser.toJson(deadlines)));
+            }
+        } catch (RuntimeException e) {
+            // The calls made so far stand, each with its result; the model may
+            // still ask for deadlines.
+            log.warn("deadlines of what the search found not looked up: {}", e.getClass().getSimpleName());
+        }
+        AssistantMessage call = AssistantMessage.builder().content("").toolCalls(List.copyOf(calls)).build();
+        ToolResponseMessage result = ToolResponseMessage.builder().responses(List.copyOf(results)).build();
         return List.of(asked, call, result);
     }
 

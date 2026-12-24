@@ -277,6 +277,44 @@ class ChatFlowDbTest {
         assertThat(searchedFor(requests.get(0))).isEqualTo("Согтуу жолоодсон");
     }
 
+    @Test
+    void theDeadlinesOfWhatTheSearchFoundAreLookedUpBeforeTheModelsTurn() throws IOException {
+        // A question whose embedding is that of Зөрчил шалган шийдвэрлэх тухай
+        // хууль 7.7, the appeal against a penalty: the search (dense only, by
+        // default) finds 7.7 first.
+        String question = "Торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ?";
+        String appealProvision = owner().sql("SELECT embedding::text FROM chunk WHERE chunk_id = 'zorchil_shalgan:7.7'")
+                .query(String.class).single();
+        when(embeddings.embedQuery(question)).thenReturn(appealProvision);
+        AnswerContract a = chat.answer(question);
+
+        JsonNode first = requests.get(0);
+        List<String> found = new java.util.ArrayList<>();
+        hits(first).forEach(h -> found.add(h.get("chunkId").asText()));
+        assertThat(found).as("the search finds an appeal provision").containsAnyOf(
+                "zorchil_shalgan:7.7", "zorchil_shalgan:1.12");
+        // One call per kind those provisions set, as the model's own, with what getDeadlines returned.
+        JsonNode calls = first.get("messages").get(2).get("tool_calls");
+        assertThat(calls).extracting(c -> c.get("id").asText())
+                .startsWith(ChatService.QUESTION_SEARCH).contains(ChatService.FOUND_DEADLINES + "appeal");
+        JsonNode appeal = toolResult(first, ChatService.FOUND_DEADLINES + "appeal");
+        assertThat(appeal).isNotEmpty().allSatisfy(d -> assertThat(d.get("kind").asText()).isEqualTo("appeal"));
+        assertThat(M.readTree(calls.get(1).get("function").get("arguments").asText()).get("kind").asText())
+                .isEqualTo("appeal");
+        // The stand-in then asks for the appeal deadlines itself and links one:
+        // that one is shown, once.
+        assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
+        assertThat(a.deadlines()).extracting(AnswerContract.Deadline::kind).containsOnlyOnce("appeal");
+    }
+
+    @Test
+    void aQuestionWhoseProvisionsSetNoDeadlineGetsNoDeadlineCall() {
+        chat.answer("Согтуу жолоодсон");
+        JsonNode calls = requests.get(0).get("messages").get(2).get("tool_calls");
+        // Drunk driving (Зөрчлийн тухай хууль 14.7) sets a fine, not a deadline.
+        assertThat(calls).extracting(c -> c.get("id").asText()).containsExactly(ChatService.QUESTION_SEARCH);
+    }
+
     static String searchedFor(JsonNode req) throws IOException {
         JsonNode call = req.get("messages").get(2).get("tool_calls").get(0);
         return M.readTree(call.get("function").get("arguments").asText()).get("query").asText();
@@ -404,14 +442,21 @@ class ChatFlowDbTest {
     }
 
     static ObjectNode reply(JsonNode req) throws IOException {
-        long toolMessages = 0;
-        for (JsonNode m : req.get("messages")) if ("tool".equals(m.path("role").asText())) toolMessages++;
+        // The model's own tool results: not the service's search with the
+        // question, nor its deadlines for what that search found.
+        long own = 0;
+        for (JsonNode m : req.get("messages")) {
+            String id = m.path("tool_call_id").asText();
+            if ("tool".equals(m.path("role").asText()) && !id.equals(ChatService.QUESTION_SEARCH)
+                    && !id.startsWith(ChatService.FOUND_DEADLINES)) own++;
+        }
+        boolean serviceSearched = toolResultOrNull(req, ChatService.QUESTION_SEARCH) != null;
         // No search yet: the service's failed. The model searches itself.
-        if (toolMessages == 0) {
+        if (!serviceSearched && own == 0) {
             return toolCalls(call("call_search", "searchLaw",
                     "{\"query\":\"согтуурсан үедээ тээврийн хэрэгсэл жолоодсон\"}"));
         }
-        if (toolMessages == 1) {
+        if (own == (serviceSearched ? 0 : 1)) {
             return toolCalls(
                     call("call_art", "getArticle", "{\"law\":\"zorchil\",\"article\":\"14.7\"}"),
                     call("call_pen", "calculatePenalty",

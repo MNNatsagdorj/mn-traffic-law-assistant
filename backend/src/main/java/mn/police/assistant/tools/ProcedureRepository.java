@@ -60,6 +60,30 @@ public class ProcedureRepository {
                 .list();
     }
 
+    /**
+     * The kinds of the deadlines these provisions set, in the given laws, but
+     * "other", in the enum's order; a rejected row counts for none.
+     *
+     * @param verifiedOnly only rows an official signed off (app.review.gate)
+     */
+    public List<String> kindsIn(List<String> chunkIds, List<String> laws, boolean verifiedOnly) {
+        return jdbc.sql("""
+                SELECT DISTINCT d.kind
+                FROM deadline d
+                WHERE d.chunk_id = ANY(:ids)
+                  AND d.law_id = ANY(:laws)
+                  AND d.kind <> 'other'
+                  AND d.rejected_at IS NULL
+                  AND (NOT :gate OR d.verified_at IS NOT NULL)
+                ORDER BY d.kind
+                """)
+                .param("ids", chunkIds.toArray(String[]::new))
+                .param("laws", laws.toArray(String[]::new))
+                .param("gate", verifiedOnly)
+                .query((rs, n) -> rs.getString(1))
+                .list();
+    }
+
     /** Reviewed procedures whose topic resembles {@code topic}, closest first, at most 3. */
     public List<Procedure> reviewed(String topic) {
         return jdbc.sql("""

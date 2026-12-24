@@ -87,6 +87,17 @@ public class ProcedureTools {
         return out;
     }
 
+    /**
+     * The kinds of deadline these provisions set, as getDeadlines would serve
+     * them without a law id: in the traffic-offence laws, under the same
+     * gate, and not "other" (that kind holds everything without one of its
+     * own). Not a tool: ChatService asks it about what the search with the
+     * question found.
+     */
+    public List<String> kindsIn(List<String> chunkIds) {
+        return chunkIds.isEmpty() ? List.of() : procedures.kindsIn(chunkIds, TRAFFIC_LAWS, gate);
+    }
+
     @Tool(description = """
             Get a step-by-step procedure written from published guidance and
             reviewed by a second person. Prefer this over composing steps

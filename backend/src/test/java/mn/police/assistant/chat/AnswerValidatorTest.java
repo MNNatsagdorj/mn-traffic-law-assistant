@@ -424,12 +424,84 @@ class AnswerValidatorTest {
         assertThat(r.reason()).isNull();
     }
 
+    static final String ASKED = "Торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ?";
+
+    static AnswerContract written(String summary, List<String> steps, List<Option> options, String escalation) {
+        return new AnswerContract(summary, steps, options, null, null, List.of(cite("zorchil:14.7:p1")),
+                Confidence.HIGH, escalation, null);
+    }
+
     @Test
-    void optionLinkedToAnUnknownDeadlineIsRefused() {
+    void theQuestionRestatedTheRulesCopiedAndRepeatsAreDropped() {
+        // What the 4B wrote on the GPU (2026-12-24), less its citations.
+        Option same = new Option("Гомдол гаргах боломжтой", "Гомдол гаргах боломжтой.", "…", null,
+                List.of("zorchil:14.7:p1"));
+        Option asked = new Option("Гомдол гаргах", "торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ", "…", null,
+                List.of("zorchil:14.7:p1"));
+        var r = AnswerValidator.validate(written("Торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ?",
+                List.of("Хугацааг getDeadlines-аас авна.", "Торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ?",
+                        "Шийдвэрийг хүлээн авсан өдрөө тэмдэглэж аваарай.", "Шийдвэрийг хүлээн авсан өдрөө тэмдэглэж аваарай!"),
+                List.of(same, asked, same), "INSUFFICIENT"), ledger, ASKED);
+
+        assertThat(r.reason()).isNull();
+        AnswerContract a = r.answer();
+        assertThat(a.situationSummary()).as("the question word for word").isNull();
+        assertThat(a.immediateSteps()).containsExactly("Шийдвэрийг хүлээн авсан өдрөө тэмдэглэж аваарай.");
+        assertThat(a.options()).containsExactly(same);
+        assertThat(a.escalation()).as("no Cyrillic letter").isNull();
+        // What the tools returned is still shown: the appeal window.
+        assertThat(a.deadlines()).containsExactly(APPEAL);
+    }
+
+    @Test
+    void anAnswerWithNothingLeftButItsCitationsIsRefused() {
+        ToolLedger searched = new ToolLedger(null);
+        searched.sawChunks(List.of("zorchil:14.7:p1"));
+        var r = AnswerValidator.validate(written("Торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ?",
+                List.of("Хууль зүйн аливаа мэдэгдлийг searchLaw эсвэл getArticle-аар олсон заалт дээр үндэслэнэ."),
+                List.of(), "NO"), searched, ASKED);
+        assertThat(r.reason()).isEqualTo("the answer only restates the question");
+
+        // The model's own summary is an answer, even with nothing else.
+        assertThat(AnswerValidator.validate(written("Шийдвэрийг хүлээн авснаас хойш гомдол гаргана.",
+                List.of(), List.of(), null), searched, ASKED).reason()).isNull();
+    }
+
+    @Test
+    void theModelsOwnWordsAreKeptAndWithoutTheQuestionOnlyRepeatsAndCopiesGo() {
+        // A restatement in other words is what the summary is for (AnswerContract).
+        var r = AnswerValidator.validate(written("Та торгуулийн шийдвэрийг эсэргүүцэх хугацааг асуусан байна.",
+                List.of("Яаралтай бол 102 дугаарт залгана.", "SMS-ээр ирсэн мэдэгдлээ хадгална."),
+                List.of(), "Эргэлзвэл цагдаагийн байгууллагад хандана уу."), ledger, ASKED);
+        assertThat(r.reason()).isNull();
+        assertThat(r.answer().situationSummary()).startsWith("Та торгуулийн");
+        assertThat(r.answer().immediateSteps()).hasSize(2);
+        assertThat(r.answer().escalation()).startsWith("Эргэлзвэл");
+
+        var noQuestion = AnswerValidator.validate(written(ASKED, List.of("Хугацааг getDeadlines-аас авна."),
+                List.of(), null), ledger);
+        assertThat(noQuestion.answer().situationSummary()).isEqualTo(ASKED);
+        assertThat(noQuestion.answer().immediateSteps()).isEmpty();
+    }
+
+    @Test
+    void anOptionLinkedToAnUnknownDeadlineLinksNone() {
+        // Seen on the GPU: the options numbered 1, 2, 3 there, with no getDeadlines call.
         Option o = new Option("Гомдол", "…", "…", 999L, List.of("zorchil:14.7:p1"));
+        var r = AnswerValidator.validate(answer(null, List.of(), List.of(o, appealOption("…")),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+        assertThat(r.reason()).isNull();
+        assertThat(r.answer().options()).extracting(Option::deadlineId).containsExactly(null, 41L);
+        assertThat(r.answer().deadlines()).containsExactly(APPEAL);
+    }
+
+    @Test
+    void aDurationNoToolReturnedIsRefusedThoughItsDeadlineLinkIsDropped() {
+        Option o = new Option("Гомдол", "Гомдлоо 14 хоногийн дотор гаргана.", "…", 999L,
+                List.of("zorchil:14.7:p1"));
         var r = AnswerValidator.validate(answer(null, List.of(), List.of(o),
                 List.of(cite("zorchil:14.7:p1")), "…"), ledger);
-        assertThat(r.reason()).contains("999");
+        assertThat(r.reason()).contains("14 хоног");
     }
 
     @Test
