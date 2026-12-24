@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 /**
  * Asks what is wrong before a reject. Cancel (or Esc) rejects nothing; the
  * reason may be left empty. Replaces the browser prompt() of the old desk.
+ * It appears at once, without the entrance of the other dialogs: the 2 key
+ * opens it many times a day, and a reviewer should never wait for it.
  */
 export function RejectDialog({ onReject, onCancel }: { onReject(reason: string): void; onCancel(): void }) {
   const [reason, setReason] = useState('');

@@ -26,7 +26,7 @@ export function ThemeButton() {
       onClick={toggle}
       aria-label={next === 'dark' ? 'Шөнийн горим' : 'Өдрийн горим'}
       title={next === 'dark' ? 'Шөнийн горим' : 'Өдрийн горим'}
-      className="w-11 h-11 rounded-lg border border-line text-muted hover:text-ink hover:bg-surface flex items-center justify-center transition-colors shrink-0"
+      className="w-11 h-11 rounded-lg border border-line text-muted hover:text-ink hover:bg-surface flex items-center justify-center press shrink-0"
     >
       {next === 'dark' ? <MoonIcon className="w-4 h-4" /> : <SunIcon className="w-4 h-4" />}
     </button>

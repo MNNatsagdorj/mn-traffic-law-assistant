@@ -59,7 +59,7 @@ export function AccountsPage() {
         <div className="flex items-center gap-3 mb-3">
           <h2 className="text-[13px] font-semibold text-muted m-0">Хянагчдын бүртгэл</h2>
           <button type="button" onClick={() => { setNotice(null); setOpen({ kind: 'create' }); }}
-                  className="ml-auto h-8 px-3 rounded-lg bg-primary text-white text-[12.5px] font-semibold hover:opacity-90">
+                  className="ml-auto h-8 px-3 rounded-lg bg-primary text-white text-[12.5px] font-semibold hover:opacity-90 press">
             Шинэ бүртгэл
           </button>
         </div>

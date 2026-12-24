@@ -56,7 +56,7 @@ function RequireStaff({ roles, children }: { roles: string[] | null; children: R
         {error ? (
           <>
             <p role="alert" className="m-0 text-reject">{error}</p>
-            <button type="button" onClick={retry} className="h-9 px-4 rounded-lg border border-line bg-card text-ink">
+            <button type="button" onClick={retry} className="h-9 px-4 rounded-lg border border-line bg-card text-ink press">
               Дахин оролдох
             </button>
           </>

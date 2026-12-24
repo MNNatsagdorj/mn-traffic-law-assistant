@@ -72,6 +72,43 @@
   --radius-card: 14px;
 }
 
+/* Motion follows Emil Kowalski's animation rules (github.com/emilkowalski/skills),
+   as on the citizen site: only where it tells the reviewer something. The desk
+   is driven by number keys hundreds of times a day, so nothing there moves:
+   not the next row, not the progress bar, not the reject dialog the 2 key
+   opens. What does move uses the strong ease-out below; a colour that changes
+   on hover uses plain ease. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --default-transition-timing-function: ease;
+}
+
+/* A button gives slightly under the pointer: 160ms, the label goes with it.
+   Colours change at hover speed. */
+@utility press {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 150ms, 150ms, 150ms, 150ms, 160ms;
+  transition-timing-function: ease, ease, ease, ease, var(--ease-out);
+  &:active:not(:disabled) { transform: scale(0.97); }
+}
+
+/* A dialog opened with the mouse (accounts, a password, a question's text):
+   the panel grows from 96% at the centre of the screen while the backdrop
+   darkens, both in 250ms, so they read as one surface. A dialog that is
+   closed is gone at once. */
+.modal-backdrop { transition: opacity 250ms var(--ease-out); }
+.modal { transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out); }
+@starting-style {
+  .modal-backdrop { opacity: 0; }
+  .modal { opacity: 0; transform: scale(0.96); }
+}
+/* Reduced motion: the panel only fades in. */
+@media (prefers-reduced-motion: reduce) {
+  @starting-style {
+    .modal { transform: none; }
+  }
+}
+
 body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

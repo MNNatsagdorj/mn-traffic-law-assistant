@@ -291,11 +291,11 @@ function CitationRow({ citation, label, url }: { citation: Citation; label: stri
   const quote = text(citation.quote);
   const why = text(citation.whyRelevant);
   return (
-    <details className="group" data-testid="citation">
+    <details className="group disclose" data-testid="citation">
       <summary className="flex items-center gap-2.5 min-h-11 px-3 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface transition-colors">
         <DocIcon className="w-4 h-4 text-accent shrink-0" />
         <span className="flex-1 min-w-0 text-[15px] font-medium leading-snug break-words">{label}</span>
-        <ChevronIcon className="w-4 h-4 text-muted shrink-0 transition-transform group-open:rotate-180" />
+        <ChevronIcon className="w-4 h-4 text-muted shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
       </summary>
       <div className="px-3 pb-3 pt-0.5 space-y-2">
         {quote && (

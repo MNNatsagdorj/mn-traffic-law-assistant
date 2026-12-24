@@ -48,7 +48,7 @@ export function RulesPage() {
           </div>
           {url && (
             <a href={url} target="_blank" rel="noopener noreferrer"
-               className="shrink-0 inline-flex items-center gap-1 h-11 px-3.5 rounded-full border border-line bg-card text-[13px] font-medium text-muted hover:text-ink transition-colors">
+               className="shrink-0 inline-flex items-center gap-1 h-11 px-3.5 rounded-full border border-line bg-card text-[13px] font-medium text-muted hover:text-ink press">
               legalinfo.mn <ExternalIcon className="w-3.5 h-3.5" />
             </a>
           )}
@@ -95,13 +95,13 @@ function ClauseRow({ article, text, query }: { article: string; text: string; qu
   const rest = preview === first ? text.slice(first.length).replace(/^\n/, '') : text;
   return (
     <li>
-      <details className="group" data-testid="clause">
+      <details className="group disclose" data-testid="clause">
         <summary className="flex items-start gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface/60 transition-colors">
           <span className="tabular shrink-0 mt-px text-[13px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{article}</span>
           <span className="flex-1 min-w-0 text-[15px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
             <Preview line={withoutNumber(preview, article)} query={query} />
           </span>
-          <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform group-open:rotate-180" />
+          <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform duration-200 ease-out group-open:rotate-180" />
         </summary>
         {rest && (
           <p className="px-4 pb-3.5 pl-[3.9rem] -mt-1 text-[15px] leading-[1.65] whitespace-pre-line break-words">

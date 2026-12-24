@@ -77,6 +77,28 @@
   --radius-card: 14px;
 }
 
+/* Motion follows Emil Kowalski's animation rules (github.com/emilkowalski/skills):
+   something moves only when the movement tells the reader something. The
+   interface heard a press; a question was taken; its answer arrived; a
+   provision opened. Nothing moves on a tab switch, while a search is typed,
+   or in a list being read. Everything that enters uses the strong ease-out
+   below (the built-in ease-out is too weak to read as a response); a colour
+   that changes on hover uses plain ease. Only transform and opacity move,
+   but for the height of an opening provision. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --default-transition-timing-function: ease;
+}
+
+/* A button, or a link that acts as one, gives slightly under the finger:
+   160ms, and the label and icon go with it. Colours change at hover speed. */
+@utility press {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 150ms, 150ms, 150ms, 150ms, 160ms;
+  transition-timing-function: ease, ease, ease, ease, var(--ease-out);
+  &:active:not(:disabled) { transform: scale(0.97); }
+}
+
 html, body, #root { height: 100%; }
 
 body {
@@ -114,17 +136,60 @@ body {
 
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* A turn sliding in, as in the sample. */
-@keyframes msg-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+/* Entrances. Each plays once, when the thing is new: the question just asked
+   and the card that later takes the working card's place (.enter), a step the
+   backend reports while the reader waits (.step-enter). The keyframes end on
+   the element's own styles. */
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes rise-short { from { opacity: 0; transform: translateY(4px); } }
+@keyframes fade { from { opacity: 0; } }
+
+.enter { animation: rise 300ms var(--ease-out) both; }
+.step-enter { animation: rise-short 200ms var(--ease-out) both; }
+
+/* The first page, the first time it is shown: the heading leads, the field
+   and the examples follow with shorter moves, the emergency line fades in.
+   The gaps shrink (50, 40, 30ms) so the group reads as one wave, and all of
+   it is usable at once: typing does not wait for the field to settle. */
+.intro-1 { animation: rise 300ms var(--ease-out) both; }
+.intro-2 { animation: rise-short 300ms var(--ease-out) 50ms both; }
+.intro-3 { animation: rise-short 300ms var(--ease-out) 90ms both; }
+.intro-4 { animation: fade 300ms ease 120ms both; }
+
+/* A provision, a clause or a fine opened in place: its text unfolds from the
+   row, height and opacity together in 200ms, and folds back the same way, from
+   wherever it is if the row is clicked again halfway. Where the browser cannot
+   animate to the text's own height (Firefox and Safari at the time of writing)
+   the row opens at once, as before. */
+@supports (interpolate-size: allow-keywords) and selector(::details-content) {
+  details.disclose { interpolate-size: allow-keywords; }
+  details.disclose::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow-y: clip;
+    transition: block-size 200ms var(--ease-out), opacity 200ms var(--ease-out),
+                content-visibility 200ms allow-discrete;
+  }
+  details.disclose[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    details.disclose::details-content {
+      transition: opacity 200ms var(--ease-out), content-visibility 200ms allow-discrete;
+    }
+  }
 }
-.msg-enter { animation: msg-in 0.22s ease-out both; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner { animation: spin 0.8s linear infinite; }
 
+/* Reduced motion is gentler motion, not none: what enters still fades in, all
+   at once, without moving. */
 @media (prefers-reduced-motion: reduce) {
-  .msg-enter { animation: none; }
+  .enter, .step-enter, .intro-1, .intro-2, .intro-3, .intro-4 {
+    animation-name: fade;
+    animation-delay: 0ms;
+  }
   .spinner { animation-duration: 2.4s; }
 }

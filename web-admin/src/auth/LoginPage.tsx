@@ -8,7 +8,7 @@ import { homeOf } from '../lib/roles';
 import { useAuth } from './AuthProvider';
 
 const FIELD = 'w-full h-10 bg-surface border border-field rounded-lg px-3 text-[14px]';
-const SUBMIT = 'h-10 rounded-lg bg-primary text-white text-[14px] font-semibold hover:opacity-90 disabled:opacity-60';
+const SUBMIT = 'h-10 rounded-lg bg-primary text-white text-[14px] font-semibold hover:opacity-90 disabled:opacity-60 press';
 
 /** "ABCDEFGH..." → "ABCD EFGH ...": easier to type into an app by hand. */
 function inFours(secret: string): string {

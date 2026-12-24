@@ -112,7 +112,7 @@ export function ReadFailed({ onRetry }: { onRetry: () => void }) {
     <div className="px-4 py-6 flex flex-col items-center gap-3 text-center">
       <p role="alert" className="text-[15px] text-muted">Мэдээллийг уншиж чадсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.</p>
       <button type="button" onClick={onRetry}
-              className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors">
+              className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 press">
         Дахин оролдох
       </button>
     </div>

@@ -34,7 +34,7 @@ export function HelpPage() {
             {EMERGENCY.map(line => (
               <li key={line.number}>
                 <a href={`tel:${line.number}`}
-                   className="flex flex-col items-center gap-1 rounded-xl border border-line bg-surface px-2 py-3 hover:border-accent/50 transition-colors">
+                   className="flex flex-col items-center gap-1 rounded-xl border border-line bg-surface px-2 py-3 hover:border-accent/50 press">
                   <PhoneIcon className="w-4 h-4 text-danger" />
                   <span className="tabular text-[21px] font-bold leading-none">{line.number}</span>
                   <span className="text-[13px] text-muted text-center leading-tight">{line.name}</span>
@@ -86,7 +86,7 @@ export function HelpPage() {
             <div className="flex items-center justify-between gap-3">
               <p role="alert" className="text-[15px] text-muted">Жагсаалтыг уншиж чадсангүй.</p>
               <button type="button" onClick={ensure}
-                      className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors shrink-0">
+                      className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 press shrink-0">
                 Дахин оролдох
               </button>
             </div>

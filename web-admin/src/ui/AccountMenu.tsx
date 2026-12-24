@@ -7,7 +7,7 @@ import { ThemeToggle } from './ThemeToggle';
 export function AccountMenu({ subtitle }: { subtitle: string }) {
   const { me, signOut } = useAuth();
   const [changing, setChanging] = useState(false);
-  const button = 'h-8 px-2.5 rounded-lg border border-line text-[12px] font-medium hover:bg-elevated';
+  const button = 'h-8 px-2.5 rounded-lg border border-line text-[12px] font-medium hover:bg-elevated press';
   return (
     <>
       <span className="hidden md:flex flex-col items-end leading-tight">

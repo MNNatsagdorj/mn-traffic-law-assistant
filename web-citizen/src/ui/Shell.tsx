@@ -56,7 +56,7 @@ export function Shell() {
               )}
               {turns.length > 0 && (
                 <button type="button" onClick={startOver}
-                        className="inline-flex items-center gap-1.5 h-11 px-3 rounded-lg border border-line text-[14px] font-medium hover:bg-surface transition-colors">
+                        className="inline-flex items-center gap-1.5 h-11 px-3 rounded-lg border border-line text-[14px] font-medium hover:bg-surface press">
                   <PlusIcon className="w-3.5 h-3.5" />
                   <span>Шинэ асуулт</span>
                 </button>
@@ -83,7 +83,7 @@ export function Shell() {
           <div className="grid grid-cols-4">
             {TABS.map(tab => (
               <NavLink key={tab.to} to={tab.to} end
-                       className={({ isActive }) => 'flex flex-col items-center gap-1 pt-2 pb-1.5 text-[13px] transition-colors '
+                       className={({ isActive }) => 'flex flex-col items-center gap-1 pt-2 pb-1.5 text-[13px] press '
                          + (isActive ? 'text-accent font-semibold' : 'text-muted font-medium')}>
                 {({ isActive }) => (
                   <>

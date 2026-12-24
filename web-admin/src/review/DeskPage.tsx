@@ -48,7 +48,7 @@ export function DeskPage() {
         </p>
       )}
       <div className="h-0.5 bg-line" aria-hidden>
-        <i className="block h-full bg-accent transition-[width] duration-200"
+        <i className="block h-full bg-accent"
            style={{ width: row ? `${(desk.i / desk.rows.length) * 100}%` : 0 }} />
       </div>
 

@@ -13,10 +13,21 @@ function useElapsed(since: number): number {
   return Math.max(0, Math.floor((now - since) / 1000));
 }
 
+/** Turns already shown once, so coming back to the tab does not play their entrance again. */
+const shown = new Set<number>();
+
 /** One question and, under it, its answer or what is known of it so far. */
 export function TurnView({ turn }: { turn: Turn }) {
   const { retry, stop, busy } = useAsk();
   const top = useRef<HTMLDivElement>(null);
+
+  // Motion marks what is new while the reader is here: the question just
+  // asked, then each card that takes the place of the one before (the answer
+  // after the working card, the working card again after a retry). A turn
+  // shown again after a tab switch is simply there.
+  const [fresh] = useState(() => !shown.has(turn.id));
+  const [statusAtMount] = useState(turn.status);
+  useEffect(() => { shown.add(turn.id); }, [turn.id]);
 
   // A new question starts at the top of the view; the answer then grows
   // under it without the page jumping to its end.
@@ -31,7 +42,7 @@ export function TurnView({ turn }: { turn: Turn }) {
     : 'Хариулт хүлээхийг зогсоолоо.';
 
   return (
-    <div ref={top} className="space-y-3 msg-enter scroll-mt-2" data-testid="turn">
+    <div ref={top} className={'space-y-3 scroll-mt-2' + (fresh ? ' enter' : '')} data-testid="turn">
       <div className="flex justify-end">
         <p className="max-w-[85%] bg-primary text-white text-[16px] leading-[1.5] px-4 py-2.5 rounded-2xl rounded-br-md whitespace-pre-wrap break-words">
           {turn.question}
@@ -41,41 +52,44 @@ export function TurnView({ turn }: { turn: Turn }) {
       {/* What a screen reader is told; the card itself is read on demand. */}
       <p role="status" className="sr-only">{heard}</p>
 
-      {turn.status === 'pending' && <Working turn={turn} onStop={stop} />}
-      {turn.status === 'done' && turn.answer && <AnswerCard answer={turn.answer} />}
-      {turn.status === 'error' && turn.error && (
-        <div className="bg-card border border-line rounded-card p-4 flex items-start gap-3">
-          <span className="w-7 h-7 rounded-lg bg-danger-tint text-danger flex items-center justify-center shrink-0">
-            <AlertIcon className="w-4 h-4" />
-          </span>
-          <div className="min-w-0 space-y-2.5">
-            <p role="alert" className="text-[16px] leading-[1.55]">{turn.error.message}</p>
-            {turn.error.kind !== 'rejected' && (
-              <button
-                type="button"
-                onClick={() => retry(turn.id)}
-                disabled={busy}
-                className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors disabled:opacity-50"
-              >
-                Дахин оролдох
-              </button>
-            )}
+      {/* Keyed by status, so each card that takes the slot is a new element and plays its entrance. */}
+      <div key={turn.status} className={turn.status !== statusAtMount ? 'enter' : undefined}>
+        {turn.status === 'pending' && <Working turn={turn} onStop={stop} />}
+        {turn.status === 'done' && turn.answer && <AnswerCard answer={turn.answer} />}
+        {turn.status === 'error' && turn.error && (
+          <div className="bg-card border border-line rounded-card p-4 flex items-start gap-3">
+            <span className="w-7 h-7 rounded-lg bg-danger-tint text-danger flex items-center justify-center shrink-0">
+              <AlertIcon className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 space-y-2.5">
+              <p role="alert" className="text-[16px] leading-[1.55]">{turn.error.message}</p>
+              {turn.error.kind !== 'rejected' && (
+                <button
+                  type="button"
+                  onClick={() => retry(turn.id)}
+                  disabled={busy}
+                  className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 press disabled:opacity-50"
+                >
+                  Дахин оролдох
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
-      {turn.status === 'stopped' && (
-        <div className="bg-card border border-line rounded-card px-4 py-3 flex items-center justify-between gap-3">
-          <p className="text-[15px] text-muted">Хариулт хүлээхийг зогсоолоо.</p>
-          <button
-            type="button"
-            onClick={() => retry(turn.id)}
-            disabled={busy}
-            className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 transition-colors disabled:opacity-50 shrink-0"
-          >
-            Дахин асуух
-          </button>
-        </div>
-      )}
+        )}
+        {turn.status === 'stopped' && (
+          <div className="bg-card border border-line rounded-card px-4 py-3 flex items-center justify-between gap-3">
+            <p className="text-[15px] text-muted">Хариулт хүлээхийг зогсоолоо.</p>
+            <button
+              type="button"
+              onClick={() => retry(turn.id)}
+              disabled={busy}
+              className="h-11 px-4 rounded-lg border border-line bg-surface text-[14px] font-medium hover:border-accent/50 press disabled:opacity-50 shrink-0"
+            >
+              Дахин асуух
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -87,6 +101,10 @@ export function TurnView({ turn }: { turn: Turn }) {
 function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
   const seconds = useElapsed(turn.startedAt);
   const steps = ['Асуултыг хүлээн авлаа', ...turn.steps];
+  // What was there when the card appeared came with it; what the backend
+  // reports afterwards slides in under it.
+  const [known] = useState(steps.length);
+  const [waitedAtMount] = useState(() => Date.now() - turn.startedAt >= 20_000);
   return (
     <div className="bg-card border border-line rounded-card overflow-hidden">
       <div className="p-4 space-y-3">
@@ -100,7 +118,8 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
           {steps.map((step, i) => {
             const current = i === steps.length - 1;
             return (
-              <li key={i} className={'flex items-center gap-2 text-[15px] ' + (current ? 'text-ink' : 'text-muted')}>
+              <li key={i} className={(i >= known ? 'step-enter ' : '') + 'flex items-center gap-2 text-[15px] '
+                + (current ? 'text-ink' : 'text-muted')}>
                 {current
                   ? <SpinnerIcon className="w-3.5 h-3.5 text-accent shrink-0" />
                   : <CheckIcon className="w-3.5 h-3.5 text-success shrink-0" />}
@@ -110,7 +129,7 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
           })}
         </ol>
         {seconds >= 20 && (
-          <p className="text-[14px] text-muted leading-[1.5]">
+          <p className={'text-[14px] text-muted leading-[1.5]' + (waitedAtMount ? '' : ' step-enter')}>
             Хариултыг хуулийн заалттай тулган шалгадаг тул хэдэн минут болж магадгүй.
           </p>
         )}
@@ -122,7 +141,7 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
         <button
           type="button"
           onClick={onStop}
-          className="inline-flex items-center gap-1.5 h-11 px-3 -mr-3 rounded-lg text-[14px] font-medium text-muted hover:text-ink transition-colors"
+          className="inline-flex items-center gap-1.5 h-11 px-3 -mr-3 rounded-lg text-[14px] font-medium text-muted hover:text-ink press"
         >
           <StopIcon className="w-3.5 h-3.5" />
           Зогсоох

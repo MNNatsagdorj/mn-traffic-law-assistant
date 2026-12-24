@@ -66,7 +66,7 @@ export function HistoryPage() {
         </div>
         {more && (
           <button type="button" onClick={() => void load(true)} disabled={loading}
-                  className="mt-3.5 h-9 px-4 rounded-lg border border-line bg-card text-[13px] font-medium hover:bg-elevated disabled:opacity-50">
+                  className="mt-3.5 h-9 px-4 rounded-lg border border-line bg-card text-[13px] font-medium hover:bg-elevated disabled:opacity-50 press">
             Цааш
           </button>
         )}

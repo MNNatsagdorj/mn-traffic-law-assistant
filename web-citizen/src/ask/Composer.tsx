@@ -74,7 +74,7 @@ export function Composer({ variant, busy, onSubmit }: {
               type="button"
               onClick={send}
               disabled={!ready}
-              className="inline-flex items-center gap-1.5 h-11 px-4 rounded-lg bg-primary text-white text-[15px] font-semibold hover:opacity-90 active:scale-[0.98] transition disabled:opacity-45 disabled:pointer-events-none shrink-0"
+              className="inline-flex items-center gap-1.5 h-11 px-4 rounded-lg bg-primary text-white text-[15px] font-semibold hover:opacity-90 press disabled:opacity-45 disabled:pointer-events-none shrink-0"
             >
               <span>Асуух</span>
               <ArrowIcon className="w-3.5 h-3.5" />
@@ -105,7 +105,7 @@ export function Composer({ variant, busy, onSubmit }: {
           onClick={send}
           disabled={!ready}
           aria-label="Илгээх"
-          className="w-11 h-11 rounded-lg bg-primary text-white flex items-center justify-center hover:opacity-90 active:scale-[0.97] transition disabled:opacity-45 disabled:pointer-events-none shrink-0"
+          className="w-11 h-11 rounded-lg bg-primary text-white flex items-center justify-center hover:opacity-90 press disabled:opacity-45 disabled:pointer-events-none shrink-0"
         >
           <ArrowIcon className="w-4 h-4" />
         </button>

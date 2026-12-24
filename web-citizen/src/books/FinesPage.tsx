@@ -129,7 +129,7 @@ function PartRow({ article, part, gated, query }: {
 
   return (
     <li>
-      <details className="group" data-testid="fine">
+      <details className="group disclose" data-testid="fine">
         <summary className="flex items-start gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-surface/60 transition-colors">
           <span className="tabular shrink-0 mt-px text-[13px] font-bold px-1.5 py-0.5 rounded bg-tint text-accent">{code}</span>
           {/* On a phone the amount goes under the text, which keeps the full width; beside it from sm up. */}
@@ -152,7 +152,7 @@ function PartRow({ article, part, gated, query }: {
               )}
             </span>
           </span>
-          <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform group-open:rotate-180" />
+          <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform duration-200 ease-out group-open:rotate-180" />
         </summary>
         <div className="px-4 pb-3.5 pl-[3.9rem] space-y-2.5">
           {rest && (

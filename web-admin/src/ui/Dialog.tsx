@@ -27,13 +27,15 @@ export function Dialog({ title, description, children, submitLabel, busy, error,
     if (!busy) onSubmit?.();
   };
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
          onKeyDown={e => {
            e.stopPropagation();
            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
          }}>
+      {/* The backdrop is the panel's sibling, so its fade does not also fade the panel. */}
+      <div aria-hidden className="modal-backdrop absolute inset-0 bg-black/40" />
       <form ref={form} role="dialog" aria-modal="true" aria-label={title} onSubmit={submit}
-            className={'w-full bg-card border border-line rounded-card p-5 shadow-xl max-h-[90vh] overflow-y-auto '
+            className={'modal relative w-full bg-card border border-line rounded-card p-5 shadow-xl max-h-[90vh] overflow-y-auto '
               + (wide ? 'max-w-2xl' : 'max-w-md')}>
         <h2 className="text-[15px] font-semibold mb-1">{title}</h2>
         {description && <div className="text-[12.5px] text-muted mb-3 leading-relaxed">{description}</div>}
@@ -43,12 +45,12 @@ export function Dialog({ title, description, children, submitLabel, busy, error,
         <div className="flex flex-col gap-3">{children}</div>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onCancel}
-                  className="h-9 px-3.5 rounded-lg border border-line text-[13px] font-medium hover:bg-elevated">
+                  className="h-9 px-3.5 rounded-lg border border-line text-[13px] font-medium hover:bg-elevated press">
             {submitLabel === null ? 'Хаах' : 'Болих'}
           </button>
           {submitLabel !== null && (
             <button type="submit" disabled={busy}
-                    className={'h-9 px-3.5 rounded-lg text-[13px] font-semibold disabled:opacity-60 '
+                    className={'h-9 px-3.5 rounded-lg text-[13px] font-semibold disabled:opacity-60 press '
                       + (danger ? 'border border-reject text-reject hover:bg-warn-bg'
                                 : 'bg-primary text-white hover:opacity-90')}>
               {submitLabel}
