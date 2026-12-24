@@ -2,6 +2,7 @@ package mn.police.assistant.chat;
 
 import mn.police.assistant.chat.ChatService.ChatEvent;
 import mn.police.assistant.chat.ToolLedger.Step;
+import mn.police.assistant.tools.LawTools;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.reactivestreams.Subscription;
@@ -59,16 +60,21 @@ class ChatStreamTest {
     @Test
     void everyStepIsSentWhileTheAnswerIsStillBeingWritten() throws Exception {
         CountDownLatch modelDone = new CountDownLatch(1);
-        read(ChatService.stream(progress -> {
-            progress.accept(Step.SEARCH.mn);
-            progress.accept(Step.PENALTY.mn);
-            progress.accept(Step.DEADLINES.mn);
+        List<LawTools.SearchHit> hits = List.of(new LawTools.SearchHit(
+                "durem:2.1", "durem", "2.1", "Замын хөдөлгөөний дүрмийн 2.1", "2.1. …", null));
+        read(ChatService.stream(tell -> {
+            tell.accept(ChatEvent.progress(Step.SEARCH.mn));
+            tell.accept(ChatEvent.found(hits));
+            tell.accept(ChatEvent.progress(Step.PENALTY.mn));
+            tell.accept(ChatEvent.progress(Step.DEADLINES.mn));
             await(modelDone);
             return ANSWER;
         }));
 
         assertThat(next()).isEqualTo(ChatEvent.progress(Step.SEARCH.mn));
-        // The steps after the first are the ones a blocked worker would hold back.
+        // What was found, and the steps after it, are what a blocked worker
+        // would hold back until the answer.
+        assertThat(next()).isEqualTo(ChatEvent.found(hits));
         assertThat(next()).isEqualTo(ChatEvent.progress(Step.PENALTY.mn));
         assertThat(next()).isEqualTo(ChatEvent.progress(Step.DEADLINES.mn));
         assertThat(written.poll(300, TimeUnit.MILLISECONDS)).as("nothing more before the answer exists").isNull();
@@ -81,8 +87,8 @@ class ChatStreamTest {
     @Test
     void aModelThatGoesAwayEndsTheStreamWithItsError() throws Exception {
         var gone = new ChatService.ModelUnavailableException(new RuntimeException("connection refused"));
-        read(ChatService.stream(progress -> {
-            progress.accept(Step.SEARCH.mn);
+        read(ChatService.stream(tell -> {
+            tell.accept(ChatEvent.progress(Step.SEARCH.mn));
             throw gone;
         }));
         assertThat(next()).isEqualTo(ChatEvent.progress(Step.SEARCH.mn));

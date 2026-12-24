@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MESSAGES, type Answer } from '../api/chat';
 import { AppRoutes } from '../App';
 import { CONFIRM_START } from '../lib/format';
-import { ANSWER, DISCLAIMER, fakeServer, LAWS, REFUSAL } from './fakeServer';
+import { ANSWER, DISCLAIMER, fakeServer, HITS, LAWS, REFUSAL } from './fakeServer';
 
 let server: ReturnType<typeof fakeServer>;
 
@@ -92,6 +92,62 @@ describe('asking', () => {
     await act(async () => server.stream().progress('Хууль тогтоомжоос хайж байна'));
     await screen.findByText('Хууль тогтоомжоос хайж байна');
     expect(screen.getByText('Дараалалд хүлээж байна: таны өмнө 1 асуулт байна')).toBeInTheDocument();
+  });
+
+  it('shows what the search found while the answer is written, as the law\'s text, and keeps it under a refusal', async () => {
+    const user = userEvent.setup();
+    open();
+    await askFirst(user);
+    await act(async () => server.stream().progress('Хууль тогтоомжоос хайж байна'));
+    // Hits without an id or a text are not shown.
+    await act(async () => server.stream().found([...HITS, { chunkId: 'durem:9.9', text: ' ' }, { text: 'x' }]));
+
+    const found = await screen.findByTestId('found');
+    expect(found).toHaveAccessibleName('Хайлтаар олдсон заалтууд');
+    expect(found).toHaveTextContent('Хариулт бэлэн болтол уншиж болно.');
+    expect(found).toHaveTextContent('Энэ нь хариулт биш');
+    expect(screen.queryByTestId('answer')).toBeNull();
+    const rows = within(found).getAllByTestId('found-provision');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Зөрчлийн тухай хууль · 14.7');
+    expect(rows[1]).toHaveTextContent('Замын хөдөлгөөний дүрэм · 3.5');
+    // The chapter line kept for the search is not part of the text shown.
+    expect(rows[1]).not.toHaveTextContent('Гурав. Жолоочийн үүрэг >');
+    await user.click(within(rows[1]).getByText('Замын хөдөлгөөний дүрэм · 3.5'));
+    expect(rows[1]).toHaveAttribute('open');
+    expect(rows[1].querySelector('blockquote')?.textContent).toMatch(/^3\.5\. Зам тээврийн осолд холбогдсон жолооч/);
+    expect(within(rows[1]).getByRole('link', { name: /legalinfo\.mn/ }))
+        .toHaveAttribute('href', 'https://legalinfo.mn/mn/detail?lawId=durem');
+
+    // No answer came: what was found is still there, all of it.
+    await answerWith(REFUSAL);
+    const after = screen.getByTestId('found');
+    expect(after).toHaveAccessibleName('Хайлтаар олдсон заалтууд');
+    expect(after).not.toHaveTextContent('Хариулт бэлэн болтол');
+    expect(within(after).getAllByTestId('found-provision')).toHaveLength(2);
+  });
+
+  it('under an answer, lists only what was found that the answer does not cite', async () => {
+    const user = userEvent.setup();
+    open();
+    await askFirst(user);
+    await act(async () => server.stream().found(HITS));
+    await screen.findByTestId('found');
+    await answerWith(ANSWER);
+    const found = screen.getByTestId('found');
+    expect(found).toHaveAccessibleName('Хайлтаар олдсон бусад заалтууд');
+    const rows = within(found).getAllByTestId('found-provision');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Замын хөдөлгөөний дүрэм · 3.5');
+
+    // When the answer cites all of it, there is nothing else to list.
+    await user.type(screen.getByLabelText('Асуулт'), 'Дахиад нэг асуулт');
+    await user.click(button('Илгээх'));
+    await act(async () => server.stream().found([HITS[0]]));
+    await waitFor(() => expect(screen.getAllByTestId('found')).toHaveLength(2));
+    await act(async () => server.stream().answer(ANSWER));
+    await waitFor(() => expect(screen.getAllByTestId('answer')).toHaveLength(2));
+    expect(screen.getAllByTestId('found')).toHaveLength(1);
   });
 
   it('lays out the figures as the backend gave them, each with where it comes from', async () => {

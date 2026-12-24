@@ -19,6 +19,21 @@ public class ChunkRepository {
 
     public ChunkRepository(JdbcClient jdbc) { this.jdbc = jdbc; }
 
+    /**
+     * Every distinct word of the provisions in force, as written: the words
+     * {@link LatinMongolian} reads a question in Latin letters against. Some
+     * ten thousand.
+     */
+    public List<String> words() {
+        return jdbc.sql("""
+                SELECT DISTINCT w
+                FROM chunk, regexp_split_to_table(text, '[^А-Яа-яЁёӨөҮү]+') AS w
+                WHERE in_force_to IS NULL AND w <> ''
+                """)
+                .query(String.class)
+                .list();
+    }
+
     /** The parts of one article, in the order they are printed. */
     public List<Chunk> article(String lawId, String article) {
         // part is TEXT ('1', '2', ... '12'); order it numerically so part 10

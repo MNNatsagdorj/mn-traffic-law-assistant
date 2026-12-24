@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import mn.police.assistant.qalog.QaLogWriter;
+import mn.police.assistant.retrieval.LatinMongolian;
 import mn.police.assistant.tools.LawTools;
 import mn.police.assistant.tools.ProcedureTools;
 import org.slf4j.Logger;
@@ -132,16 +133,18 @@ public class ChatService {
 
     private final ChatClient client;
     private final LawTools lawTools;
+    private final LatinMongolian latin;
     private final QaLogWriter qaLog;
     private final ModelGate gate;
     private final BeanOutputConverter<AnswerContract> converter =
             new BeanOutputConverter<>(AnswerContract.class);
 
-    public ChatService(ChatModel model, LawTools lawTools,
+    public ChatService(ChatModel model, LawTools lawTools, LatinMongolian latin,
                        ProcedureTools procedureTools, QaLogWriter qaLog, ModelGate gate,
                        @Value("${app.branding.official:false}") boolean official,
                        @Value("${app.llm.disable-thinking:true}") boolean disableThinking) {
         this.lawTools = lawTools;
+        this.latin = latin;
         this.qaLog = qaLog;
         this.gate = gate;
         this.client = ChatClient.builder(model)
@@ -308,22 +311,27 @@ public class ChatService {
      * {@link ToolLedger}; the model's JSON is then checked against it and
      * anything that does not trace to a tool result turns into a refusal.
      *
-     * @param progress told each step as it starts, in the words the page shows
+     * @param events told each step as it starts, in the words the page shows,
+     *         and what the search with the question found, before the answer
+     *         exists ({@link ChatEvent}); null tells nothing
      * @throws ModelUnavailableException when the model server cannot be reached,
      *         or the question was given up while it waited for its turn; that
      *         is an outage, not "no legal basis found". Nothing is logged then.
      */
-    public AnswerContract answer(String question, String clientAddress, Consumer<String> progress) {
+    public AnswerContract answer(String question, String clientAddress, Consumer<ChatEvent> events) {
         long started = System.nanoTime();
-        Consumer<String> say = progress == null ? s -> {} : progress;
-        ToolLedger ledger = new ToolLedger(step -> say.accept(step.mn));
+        Consumer<ChatEvent> tell = events == null ? e -> {} : events;
+        ToolLedger ledger = new ToolLedger(step -> tell.accept(ChatEvent.progress(step.mn)));
         // Searched before the model's turn, and before waiting for it: a
-        // search needs no model.
-        List<Message> conversation = conversation(question, ledger);
+        // search needs no model, and the reader can read what it found while
+        // the answer is written.
+        List<Message> conversation = conversation(question, ledger,
+                hits -> send(tell, ChatEvent.found(hits)));
         ChatResponse response;
         // The model is held for all the rounds of this question: a question
         // in between would push this one's prompt out of the server's cache.
-        try (ModelGate.Turn turn = gate.enter(ahead -> tell(say, WAITING.formatted(ahead)))) {
+        try (ModelGate.Turn turn = gate.enter(
+                ahead -> send(tell, ChatEvent.progress(WAITING.formatted(ahead))))) {
             // The question as a message, not through a template parameter: it
             // is user input, and a user's "{" must never reach the template
             // renderer. The format is in the system prompt.
@@ -375,6 +383,11 @@ public class ChatService {
      * the other tools. When the search fails (the embedding server is down),
      * the question alone, and the model searches as before.
      *
+     * <p>A question typed in Latin letters is searched in Cyrillic
+     * ({@link LatinMongolian}), every question starting with a capital
+     * ({@link #capitalized}), and the call shows the model that spelling.
+     * What was found goes to {@code found} as well, when there is any.
+     *
      * <p>Left to the model, the first search went wrong two ways (Qwen3-4B on
      * the GPU, 2026-12-24). It rewrote the query and lost the answer: asked
      * which vehicles a B licence covers, it searched "… тээврийн осол"
@@ -385,38 +398,60 @@ public class ChatService {
      * answered at once. And the model's first turn was 15 to 25 seconds of
      * writing a query.
      */
-    List<Message> conversation(String question, ToolLedger ledger) {
+    List<Message> conversation(String question, ToolLedger ledger, Consumer<List<LawTools.SearchHit>> found) {
         UserMessage asked = new UserMessage(question);
-        String hits;
+        String query;
+        List<LawTools.SearchHit> hits;
         try {
-            hits = JsonParser.toJson(lawTools.searchLaw(question, null,
-                    new ToolContext(Map.of(ToolLedger.KEY, ledger))));
+            query = capitalized(latin.toCyrillic(question));
+            hits = lawTools.searchLaw(query, null, new ToolContext(Map.of(ToolLedger.KEY, ledger)));
         } catch (RuntimeException e) {
             log.warn("search with the question failed: {}", e.getClass().getSimpleName());
             return List.of(asked);
         }
+        if (!hits.isEmpty()) found.accept(hits);
         AssistantMessage call = AssistantMessage.builder().content("")
                 .toolCalls(List.of(new AssistantMessage.ToolCall(QUESTION_SEARCH, "function", "searchLaw",
-                        JsonParser.toJson(Map.of("query", question)))))
+                        JsonParser.toJson(Map.of("query", query)))))
                 .build();
         ToolResponseMessage result = ToolResponseMessage.builder()
-                .responses(List.of(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw", hits)))
+                .responses(List.of(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw",
+                        JsonParser.toJson(hits))))
                 .build();
         return List.of(asked, call, result);
     }
 
     /**
+     * The text starting with a capital, as written text does. The embedding
+     * model tells "торгуулийг" from "Торгуулийг": twelve questions typed in
+     * lower case found 45 of the 60 provisions the same questions found with
+     * their capital, and another first one for two of them (2026-12-24).
+     */
+    static String capitalized(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isLetter(c)) {
+                return Character.isUpperCase(c) ? text
+                        : text.substring(0, i) + Character.toUpperCase(c) + text.substring(i + 1);
+            }
+        }
+        return text;
+    }
+
+    /**
      * Server-sent events for perceived latency: a "progress" event as each
-     * tool runs, then one "answer" event with the validated answer. Raw model
+     * tool runs, one "found" event with what the search with the question
+     * found, then one "answer" event with the validated answer. Raw model
      * tokens are never streamed — they are unvalidated, and an amount shown
-     * and then withdrawn has still been read.
+     * and then withdrawn has still been read. What "found" carries is the
+     * law's own text, as the database holds it.
      */
     public Flux<ChatEvent> events(String question) {
         return events(question, null);
     }
 
     public Flux<ChatEvent> events(String question, String clientAddress) {
-        return stream(progress -> answer(question, clientAddress, progress));
+        return stream(tell -> answer(question, clientAddress, tell));
     }
 
     /**
@@ -430,10 +465,10 @@ public class ChatService {
      * request runs on the reader's own thread and each step goes out as it
      * happens.
      */
-    static Flux<ChatEvent> stream(Function<Consumer<String>, AnswerContract> work) {
+    static Flux<ChatEvent> stream(Function<Consumer<ChatEvent>, AnswerContract> work) {
         return Flux.<ChatEvent>create(sink -> {
             try {
-                AnswerContract a = work.apply(step -> sink.next(ChatEvent.progress(step)));
+                AnswerContract a = work.apply(sink::next);
                 sink.next(ChatEvent.answer(a));
                 sink.complete();
             } catch (RuntimeException e) {
@@ -443,9 +478,9 @@ public class ChatService {
     }
 
     /** A closed client connection must not fail the question. */
-    private static void tell(Consumer<String> say, String step) {
+    private static void send(Consumer<ChatEvent> tell, ChatEvent event) {
         try {
-            say.accept(step);
+            tell.accept(event);
         } catch (RuntimeException ignored) {
             // as ToolLedger.step
         }
@@ -494,11 +529,15 @@ public class ChatService {
                 lawTools.disclaimer());
     }
 
-    /** One server-sent event: {@code type} is "progress" or "answer". */
-    public record ChatEvent(String type, String step, AnswerContract answer) {
-        static ChatEvent progress(String step) { return new ChatEvent("progress", step, null); }
+    /** One server-sent event: {@code type} is "progress", "found" or "answer". */
+    public record ChatEvent(String type, String step, List<LawTools.SearchHit> hits, AnswerContract answer) {
+        static ChatEvent progress(String step) { return new ChatEvent("progress", step, null, null); }
 
-        static ChatEvent answer(AnswerContract a) { return new ChatEvent("answer", null, a); }
+        static ChatEvent found(List<LawTools.SearchHit> hits) {
+            return new ChatEvent("found", null, List.copyOf(hits), null);
+        }
+
+        static ChatEvent answer(AnswerContract a) { return new ChatEvent("answer", null, null, a); }
     }
 
     public static class ModelUnavailableException extends RuntimeException {

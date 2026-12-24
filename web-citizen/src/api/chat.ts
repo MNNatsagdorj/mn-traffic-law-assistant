@@ -22,6 +22,21 @@ export type FineArticle = Schemas['FineArticle'];
 export type FinePart = Schemas['FinePart'];
 export type Sanction = Schemas['Sanction'];
 
+/**
+ * A provision the search with the question found (LawTools.SearchHit): the
+ * law's own text as the database holds it, cut at a few hundred characters.
+ * Typed here by hand: it comes in the stream's "found" event, which the API
+ * description cannot describe.
+ */
+export interface Hit {
+  chunkId: string;
+  lawId: string;
+  article: string | null;
+  citation: string;
+  text: string;
+  lastAmendedYear: number | null;
+}
+
 /** ChatController.MAX_QUESTION_CHARS: both count UTF-16 units. */
 export const MAX_QUESTION_CHARS = 2000;
 
@@ -85,15 +100,30 @@ function field(json: string, name: string): string | null {
   }
 }
 
+/** The provisions of a "found" event; those without an id or a text are left out. */
+function hits(json: string): Hit[] {
+  try {
+    const value = (JSON.parse(json) as { hits?: unknown }).hits;
+    if (!Array.isArray(value)) return [];
+    return value.filter((h): h is Hit => typeof h === 'object' && h !== null
+      && typeof (h as Hit).chunkId === 'string' && typeof (h as Hit).text === 'string' && (h as Hit).text.trim() !== '');
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Asks one question. {@code onStep} is called with what the backend is doing
- * ("Хууль тогтоомжоос хайж байна") while it works; the promise resolves with
- * the one validated answer. The backend never streams the answer's text: an
- * amount shown and then withdrawn has still been read.
+ * ("Хууль тогтоомжоос хайж байна") while it works, and {@code onFound} with
+ * the provisions its search with the question found, before the answer
+ * exists; the promise resolves with the one validated answer. The backend
+ * never streams the answer's text: an amount shown and then withdrawn has
+ * still been read.
  *
  * @throws AskError when no answer came; the abort error when {@code signal} fired
  */
-export async function ask(text: string, onStep: (step: string) => void, signal?: AbortSignal): Promise<Answer> {
+export async function ask(text: string, onStep: (step: string) => void, signal?: AbortSignal,
+                          onFound?: (found: Hit[]) => void): Promise<Answer> {
   let r: Response;
   try {
     r = await fetch('/api/chat/stream', {
@@ -116,6 +146,9 @@ export async function ask(text: string, onStep: (step: string) => void, signal?:
       if (e.event === 'progress') {
         const step = field(e.data, 'step');
         if (step) onStep(step);
+      } else if (e.event === 'found') {
+        const found = hits(e.data);
+        if (found.length > 0) onFound?.(found);
       } else if (e.event === 'answer') {
         try {
           found = JSON.parse(e.data) as Answer;

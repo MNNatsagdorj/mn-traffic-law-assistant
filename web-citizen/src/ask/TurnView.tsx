@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertIcon, CheckIcon, ShieldIcon, SpinnerIcon, StopIcon } from '../ui/icons';
-import { AnswerCard } from './AnswerCard';
+import { AnswerCard, grounded } from './AnswerCard';
 import { useAsk, type Turn } from './AskContext';
+import { FoundList } from './FoundList';
 
 /** Seconds since {@code since}, ticking while mounted. */
 function useElapsed(since: number): number {
@@ -27,7 +28,14 @@ export function TurnView({ turn }: { turn: Turn }) {
   // shown again after a tab switch is simply there.
   const [fresh] = useState(() => !shown.has(turn.id));
   const [statusAtMount] = useState(turn.status);
+  const [foundAtMount] = useState(turn.found.length > 0);
   useEffect(() => { shown.add(turn.id); }, [turn.id]);
+
+  // What the search found, under the answer's slot. Under an answer, only what
+  // the answer does not cite: what it cites is in its sources already.
+  const answered = turn.status === 'done' && turn.answer != null && grounded(turn.answer);
+  const cited = new Set(answered ? (turn.answer?.citations ?? []).map(c => c.chunkId) : []);
+  const found = turn.found.filter(h => !cited.has(h.chunkId));
 
   // A new question starts at the top of the view; the answer then grows
   // under it without the page jumping to its end.
@@ -90,6 +98,12 @@ export function TurnView({ turn }: { turn: Turn }) {
           </div>
         )}
       </div>
+
+      {/* It comes while the answer is written: new news then, so it enters. */}
+      {found.length > 0 && (
+        <FoundList hits={found} others={answered} waiting={turn.status === 'pending'}
+                   className={foundAtMount ? undefined : 'enter'} />
+      )}
     </div>
   );
 }

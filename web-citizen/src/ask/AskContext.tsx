@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ask, AskError, isAbort, MAX_QUESTION_CHARS, MESSAGES, type Answer, type Failure } from '../api/chat';
+import { ask, AskError, isAbort, MAX_QUESTION_CHARS, MESSAGES, type Answer, type Failure, type Hit } from '../api/chat';
 
 /** One question and what came of it. */
 export interface Turn {
@@ -8,6 +8,8 @@ export interface Turn {
   status: 'pending' | 'done' | 'error' | 'stopped';
   /** What the backend reported doing, in order. */
   steps: string[];
+  /** What the backend's search with the question found, before the answer. */
+  found: Hit[];
   answer: Answer | null;
   error: { kind: Failure; message: string } | null;
   startedAt: number;
@@ -59,7 +61,8 @@ export function AskProvider({ children }: { children: ReactNode }) {
   const run = useCallback((id: number, question: string) => {
     const controller = new AbortController();
     running.current = controller;
-    ask(question, step => patch(id, t => ({ steps: withStep(t.steps, step) })), controller.signal)
+    ask(question, step => patch(id, t => ({ steps: withStep(t.steps, step) })), controller.signal,
+        found => patch(id, () => ({ found })))
       .then(answer => patch(id, () => ({ status: 'done', answer })))
       .catch((e: unknown) => {
         if (controller.signal.aborted || isAbort(e)) {
@@ -80,7 +83,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
     if (!question || question.length > MAX_QUESTION_CHARS || running.current) return false;
     const id = nextId.current++;
     setTurns(all => [...all, {
-      id, question, status: 'pending', steps: [], answer: null, error: null, startedAt: Date.now(),
+      id, question, status: 'pending', steps: [], found: [], answer: null, error: null, startedAt: Date.now(),
     }]);
     run(id, question);
     return true;
@@ -90,7 +93,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
     if (running.current) return;
     const turn = turns.find(t => t.id === id);
     if (!turn) return;
-    patch(id, () => ({ status: 'pending', steps: [], answer: null, error: null, startedAt: Date.now() }));
+    patch(id, () => ({ status: 'pending', steps: [], found: [], answer: null, error: null, startedAt: Date.now() }));
     run(id, turn.question);
   }, [turns, patch, run]);
 

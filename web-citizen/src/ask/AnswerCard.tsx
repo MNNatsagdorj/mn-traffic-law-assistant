@@ -15,7 +15,7 @@ const FALLBACK_DISCLAIMER = 'Энэ нь мэдээллийн зорилгото
 const text = (s: string | null | undefined) => (s ?? '').trim();
 
 /** AnswerContract.isGrounded: at least one provision behind it, and the model did not give up. */
-function grounded(a: Answer): boolean {
+export function grounded(a: Answer): boolean {
   return a.grounded !== false && !!a.confidence && a.confidence !== 'INSUFFICIENT' && (a.citations?.length ?? 0) > 0;
 }
 

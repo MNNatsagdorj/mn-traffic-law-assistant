@@ -241,15 +241,40 @@ class ChatFlowDbTest {
     }
 
     @Test
-    void streamEmitsProgressThenOnlyTheValidatedAnswer() {
+    void streamEmitsProgressAndWhatTheSearchFoundThenOnlyTheValidatedAnswer() {
         List<ChatService.ChatEvent> events = chat.events("Согтуу жолоодсон").collectList().block();
         assertThat(events).isNotNull();
         assertThat(events.get(events.size() - 1).type()).isEqualTo("answer");
-        assertThat(events.subList(0, events.size() - 1))
-                .allSatisfy(e -> assertThat(e.type()).isEqualTo("progress"))
+        List<ChatService.ChatEvent> before = events.subList(0, events.size() - 1);
+        assertThat(before).extracting(ChatService.ChatEvent::type).containsOnly("progress", "found");
+        assertThat(before).filteredOn(e -> e.type().equals("progress"))
                 .extracting(ChatService.ChatEvent::step)
                 .contains(ToolLedger.Step.SEARCH.mn, ToolLedger.Step.PENALTY.mn,
                         ToolLedger.Step.CHECKING.mn);
+        // What the search with the question found, once, right after the
+        // search and before the model's first word: the hits the model got.
+        List<String> types = before.stream().map(ChatService.ChatEvent::type).toList();
+        assertThat(types.indexOf("found")).isEqualTo(types.indexOf("progress") + 1)
+                .isEqualTo(types.lastIndexOf("found"));
+        ChatService.ChatEvent found = before.get(types.indexOf("found"));
+        assertThat(found.hits()).isNotEmpty().allSatisfy(h -> assertThat(h.text()).isNotBlank());
+    }
+
+    @Test
+    void aQuestionInLatinLettersOrLowerCaseIsSearchedAsWrittenCyrillic() throws IOException {
+        chat.answer("sogtuu joloodson");
+        assertThat(searchedFor(requests.get(0))).isEqualTo("Согтуу жолоодсон");
+        // The question itself reaches the model as it was typed.
+        assertThat(userText(requests.get(0))).isEqualTo("sogtuu joloodson");
+
+        requests.clear();
+        chat.answer("согтуу жолоодсон");
+        assertThat(searchedFor(requests.get(0))).isEqualTo("Согтуу жолоодсон");
+    }
+
+    static String searchedFor(JsonNode req) throws IOException {
+        JsonNode call = req.get("messages").get(2).get("tool_calls").get(0);
+        return M.readTree(call.get("function").get("arguments").asText()).get("query").asText();
     }
 
     @Test
@@ -263,7 +288,8 @@ class ChatFlowDbTest {
         assertThat(json.getBody()).containsEntry("confidence", "MEDIUM");
 
         var sse = http.postForEntity("/api/chat/stream", body, String.class);
-        assertThat(sse.getBody()).contains("event:progress").contains("event:answer");
+        assertThat(sse.getBody()).contains("event:progress").contains("event:found")
+                .contains("\"hits\":[{\"chunkId\"").contains("event:answer");
 
         var empty = http.postForEntity("/api/chat", new HttpEntity<>(Map.of("text", " "), headers), String.class);
         assertThat(empty.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);

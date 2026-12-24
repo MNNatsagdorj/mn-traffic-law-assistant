@@ -47,8 +47,11 @@ public class ChatController {
                  produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Object>> stream(@RequestBody Question q, HttpServletRequest request) {
         return chat.events(text(q), request.getRemoteAddr())
-                .map(e -> ServerSentEvent.<Object>builder(
-                                "answer".equals(e.type()) ? e.answer() : Map.of("step", e.step()))
+                .map(e -> ServerSentEvent.<Object>builder(switch (e.type()) {
+                            case "answer" -> e.answer();
+                            case "found" -> Map.of("hits", e.hits());
+                            default -> Map.of("step", e.step());
+                        })
                         .event(e.type())
                         .build())
                 .onErrorResume(ChatService.ModelUnavailableException.class,

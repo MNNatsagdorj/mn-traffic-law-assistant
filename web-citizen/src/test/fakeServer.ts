@@ -1,6 +1,6 @@
 // A stand-in for the backend, at the fetch() level: the list of laws and the
 // answer stream, which a test feeds event by event as ChatController would.
-import type { Answer, FineBook, Law, RuleBook } from '../api/chat';
+import type { Answer, FineBook, Hit, Law, RuleBook } from '../api/chat';
 
 export const LAWS: Law[] = [
   { id: 'durem', nameMn: 'Замын хөдөлгөөний дүрэм', sourceUrl: 'https://legalinfo.mn/mn/detail?lawId=durem',
@@ -48,6 +48,20 @@ export const ANSWER: Answer = {
   disclaimer: DISCLAIMER,
   grounded: true,
 };
+
+/**
+ * What the search with the question found: one provision ANSWER cites, one it
+ * does not, with the chapter line the backend keeps for the search.
+ */
+export const HITS: Hit[] = [
+  { chunkId: 'zorchil:14.7:p7', lawId: 'zorchil', article: '14.7', citation: '14 дүгээр зүйлийн 7–9 дахь хэсэг',
+    text: '9.Согтуурсан үедээ тээврийн хэрэгсэл жолоодсон бол хүнийг дөрвөн зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.',
+    lastAmendedYear: 2023 },
+  { chunkId: 'durem:3.5:p3.5', lawId: 'durem', article: '3.5', citation: 'Замын хөдөлгөөний дүрмийн 3.5',
+    text: 'Гурав. Жолоочийн үүрэг > 3.5\n3.5. Зам тээврийн осолд холбогдсон жолооч дараахь үүргийг хүлээнэ:\n'
+      + 'а/ тээврийн хэрэгслээ нэн даруй зогсоож, ослын дохионы гэрлээ асаах;',
+    lastAmendedYear: null },
+];
 
 /** What ChatService serves when it will not answer. */
 export const REFUSAL: Answer = {
@@ -156,6 +170,7 @@ export function openStream(signal?: AbortSignal | null) {
     bytes,
     raw,
     progress: (step: string) => event('progress', { step }),
+    found: (hits: unknown[]) => event('found', { hits }),
     answer: (answer: Answer) => event('answer', answer),
     error: (message: string) => event('error', { message }),
     /** The server closed the stream. */

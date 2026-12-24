@@ -319,7 +319,12 @@ cd web-citizen && npm install && npm run dev
 
 The page posts to `/api/chat/stream` and shows the backend's progress steps
 while it waits; nothing of the answer appears before the one validated
-`answer` event. A question waiting for the model behind others
+`answer` event. What the backend's search with the question found comes
+within seconds, and the page shows it under the steps as «Хайлтаар олдсон
+заалтууд»: each provision's label, its first lines, and its text and
+legalinfo.mn link when opened, with a line saying it is a search and not an
+answer. It stays under a refusal, an error or a stop. Under an answer, only
+what the answer does not cite is listed («… бусад заалтууд»). A question waiting for the model behind others
 (`app.llm.max-concurrent`, set to 1 by the profile "cpu") is shown its place
 as one line that counts down («Дараалалд хүлээж байна: таны өмнө 2 асуулт
 байна»). Each question is answered on its own (the backend keeps no
@@ -630,6 +635,7 @@ backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
     chat/AnswerContract       the JSON shape the model must return
     retrieval/HybridRetriever dense + trigram, RRF, exact article lookup
     retrieval/EmbeddingClient TEI /embed client
+    retrieval/LatinMongolian  a question typed in Latin letters, spelled in Cyrillic for the search
     tools/LawTools            searchLaw, getArticle, calculatePenalty, escalateToHuman
     tools/ProcedureTools      getDeadlines, getProcedure
     review/ReviewController   /api/review/{queue,progress,decide,undo,history}
@@ -712,8 +718,13 @@ it has data only once citizens ask.
 
 The citizen site consumes `POST /api/chat/stream` with `{"text": "..."}`:
 `progress` events (`{"step": "Хууль тогтоомжоос хайж байна"}`) while tools
-run, then one `answer` event with the validated `AnswerContract`, or an
-`error` event (`{"message": ...}`) when the model server is down. It never
+run; one `found` event (`{"hits": [{chunkId, lawId, article, citation, text,
+lastAmendedYear}]}`) with what the search with the question found, the law's
+own text cut as the model gets it, right after that search and before the
+model's first word; then one `answer` event with the validated
+`AnswerContract`, or an `error` event (`{"message": ...}`) when the model
+server is down. A client that shows `found` must say it is a search and not
+an answer, as the site does. It never
 streams model tokens: they are unvalidated, and an amount shown and then
 withdrawn has still been read. `POST /api/chat` returns the same contract in
 one response; there a 503 means the model server is down, not "no answer".
@@ -1554,6 +1565,41 @@ the penalty parser.
     the same 4B on a small graphics card through Ollama for Windows ("A
     model on a small graphics card"). It is several times faster, but on
     Ollama the model rarely calls the tools after a search.
+35. **The reader saw nothing of the law until the model had finished.** On
+    the GPU that was three minutes, and when the answer was refused, there
+    was nothing at all. The stream now sends a `found` event with the hits of
+    the search with the question, right after it, before the model starts.
+    The citizen site shows them while the answer is written, and keeps them
+    under a refusal ("Citizen site"). They are the law's text from the
+    database, labelled as a search and not an answer. Checked:
+    `ChatStreamTest` (the event goes out while the answer is still being
+    written), `ChatFlowDbTest` (once, right after the search, the hits the
+    model got; over HTTP as `event:found`), the citizen site's tests (shown
+    while waiting; kept under a refusal; under an answer only what it does
+    not cite; a hit without text left out; the chapter line not shown).
+36. **A question typed in Latin letters found the wrong provisions.** Many
+    people type Mongolian in Latin letters ("joloonii unemleh"), and the
+    embedding model does not match that to the Cyrillic law.
+    `LatinMongolian` spells such a question in Cyrillic before the search.
+    One Latin letter stands for several Cyrillic ones ("u" for у, ү and
+    sometimes ө; "ii" for ы and ий), so it tries each spelling the letters
+    and Mongolian vowel harmony allow, and keeps the one that is a word of
+    the law (11,396 words, read from `chunk` on the first such question):
+    "hun" is хүн, not хун. Question words the law never uses are fixed ("ve"
+    is вэ, not үе). The search's query also starts with a capital, whatever
+    the script: bge-m3 tells "торгуулийг" from "Торгуулийг". Measured on
+    twelve questions, each typed in Cyrillic and in Latin letters, top 5
+    hits:
+    - Raw Latin found 1 of the Cyrillic question's 60 hits, and its first
+      hit among its first three for 0 of 12.
+    - Spelled in Cyrillic: 57 of 60, and 12 of 12.
+    - The same Cyrillic questions in lower case: 45 of 60, and 10 of 12.
+
+    The question itself reaches the model as typed; the search call shows it
+    the Cyrillic. Checked: `LatinMongolianTest` (spellings, the law's words
+    deciding, question words, capitals, a failed read of the words tried
+    again), `ChatFlowDbTest` (a Latin and a lower-case question searched as
+    written Cyrillic).
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -1564,8 +1610,10 @@ the law's text and no amount, and the chat answers no fine; under
 `max-concurrent` there is no limit on how many may wait. The validator
 checks where an answer's words and figures come from, not whether they
 answer the question: a wrong reading of a cited provision is served (item
-33). The question as typed in Latin letters does not find what the same
-question in Cyrillic finds (item 32).
+33). Only the search with the question reads Latin letters (item 36): the
+Дүрэм and Торгууль search fields do not, and a word the law does not have
+gets the likeliest spelling, which may be wrong ("martsan" is read марцан,
+not мартсан).
 
 ## Version notes
 
