@@ -21,6 +21,8 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.ResponseFormat;
 import org.springframework.ai.util.json.JsonParser;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -140,23 +142,37 @@ public class ChatService {
     private final QaLogWriter qaLog;
     private final ModelGate gate;
     private final FaqService faqs;
+    /** The model server is held to the answer's schema and its limits (limitedSchema). */
+    private final boolean answerLimits;
     private final BeanOutputConverter<AnswerContract> converter =
             new BeanOutputConverter<>(AnswerContract.class);
 
+    /**
+     * @param answerLimits hold the model server to the answer's schema with
+     *         its limits (limitedSchema), as response_format. Then the model
+     *         writes the answer and nothing else: no tool call of its own
+     *         after the service's search and deadlines (conversation), which
+     *         the 4B on Ollama never made anyway (README, "A model on a small
+     *         graphics card"). Profile "ollama" only: a server must constrain
+     *         its output to the schema for this to bound anything.
+     */
     public ChatService(ChatModel model, LawTools lawTools, LatinMongolian latin,
                        ProcedureTools procedureTools, QaLogWriter qaLog, ModelGate gate, FaqService faqs,
                        @Value("${app.branding.official:false}") boolean official,
-                       @Value("${app.llm.disable-thinking:true}") boolean disableThinking) {
+                       @Value("${app.llm.disable-thinking:true}") boolean disableThinking,
+                       @Value("${app.llm.answer-limits:false}") boolean answerLimits) {
         this.lawTools = lawTools;
         this.procedureTools = procedureTools;
         this.latin = latin;
         this.qaLog = qaLog;
         this.gate = gate;
         this.faqs = faqs;
-        this.client = ChatClient.builder(model)
+        this.answerLimits = answerLimits;
+        ChatClient.Builder builder = ChatClient.builder(model)
                 .defaultSystem(systemPrompt(official, disableThinking))
-                .defaultTools(lawTools, procedureTools)
-                .build();
+                .defaultTools(lawTools, procedureTools);
+        if (answerLimits) builder.defaultOptions(OpenAiChatOptions.builder().responseFormat(answerFormat()).build());
+        this.client = builder.build();
     }
 
     /**
@@ -203,7 +219,17 @@ public class ChatService {
         String schema = converter.getJsonSchema();
         String full = converter.getFormat();
         try {
-            ObjectNode root = (ObjectNode) JSON.readTree(schema);
+            if (!full.contains(schema)) throw new IllegalStateException("the format does not hold its schema");
+            return full.replace(schema, JSON.writeValueAsString(modelSchema(converter)));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The answer's schema as the model is shown it (modelFormat). */
+    static ObjectNode modelSchema(BeanOutputConverter<AnswerContract> converter) {
+        try {
+            ObjectNode root = (ObjectNode) JSON.readTree(converter.getJsonSchema());
             drop(root, "disclaimer");
             // Only an answer an official approved is marked reviewed (FaqService).
             drop(root, "reviewed");
@@ -236,11 +262,119 @@ public class ChatService {
             order(root, AnswerContract.class);
             order(option, AnswerContract.Option.class);
             order(citation, AnswerContract.Citation.class);
-            if (!full.contains(schema)) throw new IllegalStateException("the format does not hold its schema");
-            return full.replace(schema, JSON.writeValueAsString(root));
+            return root;
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /*
+     * The longest each text of the answer may be, and how many of each list,
+     * when the model server is held to the schema (app.llm.answer-limits).
+     * Room for what the rules ask (a summary of one or two sentences, a step,
+     * a description or a cost of one), not for a provision copied out, some
+     * 300 characters each, which was what the 4B wrote until it was cut at
+     * the token limit (README item 39). A chunk id is at most 26 characters
+     * in the corpus, a part 8.
+     *
+     * At most 300 + 4 × 140 + 3 × (60 + 160 + 100 + 2 × 40) + 3 × (40 + 16
+     * + 120) + 160 = 2,748 characters of text, some 3,200 with the JSON
+     * around it: about 1,800 tokens at the 1.8 characters a token measured
+     * for this Mongolian, under the 2,048 the profile "ollama" allows.
+     */
+    static final int SUMMARY_CHARS = 300;
+    static final int STEP_CHARS = 140;
+    static final int LABEL_CHARS = 60;
+    static final int DESCRIPTION_CHARS = 160;
+    static final int COST_CHARS = 100;
+    static final int ESCALATION_CHARS = 160;
+    static final int ID_CHARS = 40;
+    static final int PART_CHARS = 16;
+    static final int MAX_STEPS = 4;
+    static final int MAX_OPTIONS = 3;
+    static final int MAX_OPTION_CITATIONS = 2;
+    static final int MAX_CITATIONS = 3;
+    static final int MAX_DEADLINES = 3;
+
+    /**
+     * The model's schema with those limits, which a server that constrains
+     * its output to a schema (Ollama, given it as response_format) cannot
+     * write past: the answer then always ends before max-tokens, where it
+     * used to be cut and refused. A text the server stops at its limit is
+     * cut back to a sentence or a word ({@link #cutBack}). The escalation
+     * may be null: held to a string, the model writes something.
+     */
+    static ObjectNode limitedSchema(BeanOutputConverter<AnswerContract> converter) {
+        ObjectNode root = modelSchema(converter);
+        property(root, "situationSummary").put("maxLength", SUMMARY_CHARS);
+        property(root, "immediateSteps").put("maxItems", MAX_STEPS);
+        items(root, "immediateSteps").put("maxLength", STEP_CHARS);
+        property(root, "options").put("maxItems", MAX_OPTIONS);
+        ObjectNode option = items(root, "options");
+        property(option, "labelMn").put("maxLength", LABEL_CHARS);
+        property(option, "descriptionMn").put("maxLength", DESCRIPTION_CHARS);
+        property(option, "costMn").put("maxLength", COST_CHARS);
+        property(option, "citationChunkIds").put("maxItems", MAX_OPTION_CITATIONS);
+        items(option, "citationChunkIds").put("maxLength", ID_CHARS);
+        property(root, "deadlines").put("maxItems", MAX_DEADLINES);
+        property(root, "citations").put("maxItems", MAX_CITATIONS);
+        ObjectNode citation = items(root, "citations");
+        property(citation, "chunkId").put("maxLength", ID_CHARS);
+        property(citation, "part").put("maxLength", PART_CHARS);
+        property(root, "escalation").put("maxLength", ESCALATION_CHARS)
+                .set("type", JSON.createArrayNode().add("string").add("null"));
+        return root;
+    }
+
+    /** The answer schema as response_format: the server writes nothing else. */
+    static ResponseFormat answerFormat() {
+        try {
+            return new ResponseFormat(ResponseFormat.Type.JSON_SCHEMA,
+                    JSON.writeValueAsString(limitedSchema(new BeanOutputConverter<>(AnswerContract.class))));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The answer with each text the server stopped at its limit cut back
+     * ({@link #cutBack}): to its last sentence, else its last word.
+     */
+    static AnswerContract cutBack(AnswerContract a) {
+        if (a == null) return null;
+        List<String> steps = a.immediateSteps() == null ? null
+                : a.immediateSteps().stream().map(s -> cutBack(s, STEP_CHARS)).toList();
+        List<AnswerContract.Option> options = a.options() == null ? null : a.options().stream()
+                .map(o -> o == null ? null : new AnswerContract.Option(cutBack(o.labelMn(), LABEL_CHARS),
+                        cutBack(o.descriptionMn(), DESCRIPTION_CHARS), cutBack(o.costMn(), COST_CHARS),
+                        o.deadlineId(), o.citationChunkIds()))
+                .toList();
+        List<AnswerContract.Citation> citations = a.citations() == null ? null : a.citations().stream()
+                .map(c -> c == null ? null : new AnswerContract.Citation(c.chunkId(), c.lawId(), c.article(),
+                        c.part(), c.quote(), cutBack(c.whyRelevant(), WHY_ASKED)))
+                .toList();
+        return new AnswerContract(cutBack(a.situationSummary(), SUMMARY_CHARS), steps, options, a.penalty(),
+                a.deadlines(), citations, a.confidence(), cutBack(a.escalation(), ESCALATION_CHARS),
+                a.disclaimer(), a.reviewed());
+    }
+
+    /**
+     * A text of {@code limit} characters or more, which the server stopped
+     * mid-word, to its last full sentence when that is past half of it,
+     * else to its last word and "…". Shorter texts, as they are.
+     */
+    static String cutBack(String text, int limit) {
+        if (text == null || text.length() < limit) return text;
+        if (text.matches("(?s).*[.!?…]\\s*")) return text;
+        int sentence = -1;
+        for (int i = 0; i < text.length() - 1; i++) {
+            char c = text.charAt(i);
+            if ((c == '.' || c == '!' || c == '?') && Character.isWhitespace(text.charAt(i + 1))) sentence = i;
+        }
+        if (sentence >= limit / 2) return text.substring(0, sentence + 1);
+        int word = text.lastIndexOf(' ');
+        String kept = word > 0 ? text.substring(0, word) : text;
+        return kept.replaceAll("[\\s,;:–—-]+$", "") + "…";
     }
 
     private static ObjectNode items(ObjectNode object, String array) {
@@ -373,7 +507,7 @@ public class ChatService {
         // parse, because the part that would have followed is unknown.
         AnswerValidator.Result r = cutShort(g)
                 ? AnswerValidator.Result.fail("answer cut at the token limit")
-                : AnswerValidator.validate(parse(raw), ledger, question);
+                : AnswerValidator.validate(answerLimits ? cutBack(parse(raw)) : parse(raw), ledger, question);
         AnswerContract served;
         if (!r.ok()) {
             // The reason is safe to log: it holds figures and chunk ids, never

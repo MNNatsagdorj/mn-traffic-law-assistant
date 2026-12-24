@@ -11,9 +11,13 @@
 # think first (900 characters before a tool call, measured): reasoning_effort
 # "none" is what turns thinking off there.
 #
-# max-tokens: the cpu profile's 1024 take some 80 seconds here (about 13
-# tokens a second, measured). An answer cut at the limit is refused whole, so
-# the card gets half as much again, some 40 seconds more, as a margin.
+# answer-limits: Ollama is given the answer's schema with a longest length
+# for each text and a largest count for each list (ChatService.limitedSchema)
+# and cannot write past them. The 4B copied whole provisions into its
+# options and steps until it was cut at the token limit and refused (README
+# item 39); held to the schema, every answer ends, at about 1,800 tokens at
+# the most. max-tokens is above that: at about 14 tokens a second, some two
+# and a half minutes for the longest answer the schema allows.
 spring:
   ai:
     openai:
@@ -22,4 +26,8 @@ spring:
         options:
           model: traffic-qwen3-4b
           reasoning-effort: none
-          max-tokens: 1536
+          max-tokens: 2048
+
+app:
+  llm:
+    answer-limits: true

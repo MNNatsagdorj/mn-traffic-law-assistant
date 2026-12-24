@@ -153,6 +153,8 @@ class ChatFlowDbTest {
         assertThat(requests).extracting(ChatFlowDbTest::systemText).containsOnly(systemText(first));
         // Every round carries the limit on how much the model may write.
         assertThat(requests).allSatisfy(r -> assertThat(r.path("max_tokens").asInt()).isEqualTo(3072));
+        // Not held to the schema but on the profile "ollama" (AnswerLimitsFlowDbTest).
+        assertThat(requests).allSatisfy(r -> assertThat(r.has("response_format")).isFalse());
         // ToolContext is injected by Spring AI, never offered to the model.
         assertThat(first.get("tools").toString())
                 .contains("calculatePenalty").doesNotContain("toolContext").doesNotContain("ToolContext");

@@ -485,6 +485,35 @@ class AnswerValidatorTest {
     }
 
     @Test
+    void anAmountInTheCurrencysCodeOrInACostWithNoCurrencyIsRefused() {
+        // Served on the GPU (2026-12-24) before МАН was read as money.
+        Option invented = new Option("Эмнэлгийн тусламж", "Осолд өртсөн хүнд тусламж үзүүлнэ.",
+                "Тооцоолсон хэмжээ: 1000000 МАН", null, List.of("zorchil:14.7:p1"));
+        assertThat(AnswerValidator.validate(written("Осол гарсан үед хийх зүйл.", List.of(), List.of(invented), null),
+                ledger, ASKED).reason()).isEqualTo("figure in text not returned by calculatePenalty: 1000000 МАН");
+        assertThat(AnswerValidator.validate(written("Торгууль нь 70 200 MNT байна.", List.of(), List.of(), null),
+                ledger, ASKED).reason()).startsWith("figure in text not returned by calculatePenalty");
+        Option bare = new Option("Төлөх", "Торгуулиа төлнө.", "Нийт 250000", null, List.of("zorchil:14.7:p1"));
+        assertThat(AnswerValidator.validate(written("Торгуулиа төлж болно.", List.of(), List.of(bare), null),
+                ledger, ASKED).reason()).isEqualTo("figure in text not returned by calculatePenalty: 250000");
+        // What calculatePenalty returned may be written so; "манай" is not МАН.
+        Option fine = new Option("Төлөх", "Торгуулиа төлнө.", "400 000 төгрөг буюу 400000 MNT", null,
+                List.of("zorchil:14.7:p1"));
+        assertThat(AnswerValidator.validate(written("Манай 5 манай хуулиар торгоно.", List.of(), List.of(fine), null),
+                ledger, ASKED).reason()).isNull();
+    }
+
+    @Test
+    void anEscalationOfAWordOrTwoIsDropped() {
+        var r = AnswerValidator.validate(written("Гомдол гаргах боломжтой.", List.of(), List.of(), "мэдэхгүй"),
+                ledger, ASKED);
+        assertThat(r.reason()).isNull();
+        assertThat(r.answer().escalation()).isNull();
+        assertThat(AnswerValidator.validate(written("Гомдол гаргах боломжтой.", List.of(), List.of(), "Mэдэхгүй"),
+                ledger, ASKED).answer().escalation()).isNull();
+    }
+
+    @Test
     void anOptionLinkedToAnUnknownDeadlineLinksNone() {
         // Seen on the GPU: the options numbered 1, 2, 3 there, with no getDeadlines call.
         Option o = new Option("Гомдол", "…", "…", 999L, List.of("zorchil:14.7:p1"));

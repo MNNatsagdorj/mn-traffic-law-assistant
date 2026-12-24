@@ -76,10 +76,18 @@ public final class AnswerValidator {
         static Result fail(String reason) { return new Result(null, reason); }
     }
 
-    // "400 нэгж", "400 000 төгрөг", "400,000₮", "1.2 сая төгрөг"
+    // "400 нэгж", "400 000 төгрөг", "400,000₮", "1.2 сая төгрөг", and the
+    // currency's code as the 4B wrote it: "1000000 МАН" (2026-12-24), MNT,
+    // МНТ, each a word of its own ("5 манай" is not money).
     private static final Pattern MONEY = Pattern.compile(
-            "(\\d{1,3}(?:[ .,'\u00a0]\\d{3})+|\\d+(?:[.,]\\d+)?)\\s*(сая|мянга\\S*)?\\s*(₮|төг|нэгж)",
+            "(\\d{1,3}(?:[ .,'\u00a0]\\d{3})+|\\d+(?:[.,]\\d+)?)\\s*(сая|мянга\\S*)?\\s*"
+                    + "(₮|төг|нэгж|(?:mnt|мнт|ман)(?!\\p{L}))",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    // A number of four digits or more, "1000000" or "70 200": in an option's
+    // cost it is an amount, whatever word follows it, or none.
+    private static final Pattern LARGE_NUMBER = Pattern.compile(
+            "(?<![\\d.,])(\\d{1,3}(?:[ .,'\u00a0]\\d{3})+|\\d{4,})(?!\\d)");
 
     // "5 ажлын өдөр", "ажлын 5 өдрийн дотор", "15 хоног", "7–30 хоног",
     // "1 жил", "2 долоо хоног".
@@ -181,7 +189,10 @@ public final class AnswerValidator {
         // (AnswerContract), but in the model's own words: the question word
         // for word tells the reader nothing about whether it was understood.
         String summary = notTheModels(a.situationSummary(), asked) ? null : a.situationSummary();
-        String escalation = notTheModels(a.escalation(), asked) ? null : a.escalation();
+        // When to stop reading and ask a person takes a sentence: a word or
+        // two is a value the model put there ("мэдэхгүй", "Mэдэхгүй", "NO").
+        String escalation = notTheModels(a.escalation(), asked) || plain(a.escalation()).split(" ").length <= 2
+                ? null : a.escalation();
         Set<String> written = new HashSet<>();
         List<String> steps = a.immediateSteps() == null ? null : new ArrayList<>();
         for (String s : nullSafe(a.immediateSteps())) {
@@ -465,6 +476,19 @@ public final class AnswerValidator {
                             return "duration in text not returned by a tool: " + f.words();
                         }
                     }
+                }
+            }
+        }
+        // A cost is time or money: a large number in one is an amount, with
+        // a currency the patterns above do not know, or with none
+        // ("Тооцоолсон хэмжээ: 1000000 МАН" was served before МАН was one).
+        for (Option o : nullSafe(a.options())) {
+            if (o.costMn() == null) continue;
+            Matcher n = LARGE_NUMBER.matcher(o.costMn());
+            while (n.find()) {
+                BigDecimal v = amount(n.group(1), null);
+                if (v == null || !(money.contains(v) || units.contains(v))) {
+                    return "figure in text not returned by calculatePenalty: " + n.group();
                 }
             }
         }

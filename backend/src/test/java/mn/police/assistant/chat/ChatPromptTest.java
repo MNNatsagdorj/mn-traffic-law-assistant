@@ -148,4 +148,64 @@ class ChatPromptTest {
                 .containsExactlyInAnyOrder("chunkId", "part", "whyRelevant");
         assertThat(system).contains("part-д хамаарах хэсгийн дугаарыг");
     }
+
+    @Test
+    void theSchemaAServerIsHeldToIsTheModelsWithALimitOnEveryTextAndList() throws Exception {
+        var converter = new BeanOutputConverter<>(AnswerContract.class);
+        JsonNode limited = ChatService.limitedSchema(converter);
+        JsonNode shown = ChatService.modelSchema(converter);
+        // The same fields, in the same order, as the model is shown.
+        assertThat(names(limited.get("properties"))).isEqualTo(names(shown.get("properties")));
+        assertThat(limited.get("required")).isEqualTo(shown.get("required"));
+        assertThat(limited.at("/properties/situationSummary/maxLength").asInt()).isEqualTo(ChatService.SUMMARY_CHARS);
+        assertThat(limited.at("/properties/immediateSteps/maxItems").asInt()).isEqualTo(ChatService.MAX_STEPS);
+        assertThat(limited.at("/properties/immediateSteps/items/maxLength").asInt()).isEqualTo(ChatService.STEP_CHARS);
+        JsonNode option = limited.at("/properties/options/items/properties");
+        assertThat(option.at("/descriptionMn/maxLength").asInt()).isEqualTo(ChatService.DESCRIPTION_CHARS);
+        assertThat(option.at("/citationChunkIds/maxItems").asInt()).isEqualTo(ChatService.MAX_OPTION_CITATIONS);
+        assertThat(limited.at("/properties/citations/items/properties/whyRelevant/maxLength").asInt())
+                .isEqualTo(ChatService.WHY_ASKED);
+        // Held to a string, the model writes one: "INSUFFICIENT", "NO".
+        assertThat(limited.at("/properties/escalation/type").toString()).isEqualTo("[\"string\",\"null\"]");
+        // Every text and every list of the answer has its limit.
+        List<String> unbounded = new ArrayList<>();
+        unbounded(limited, "", unbounded);
+        assertThat(unbounded).isEmpty();
+        // A chunk id is not cut: the longest in the corpus is 26 characters.
+        assertThat(ChatService.ID_CHARS).isGreaterThan(26);
+        // What the model is shown is unchanged: the limits are the server's to keep.
+        assertThat(shown.at("/properties/situationSummary/maxLength").isMissingNode()).isTrue();
+        assertThat(ChatService.answerFormat().getJsonSchema().getSchema()).containsKey("properties");
+    }
+
+    /** The paths of the strings with no maxLength and the arrays with no maxItems, but enums. */
+    static void unbounded(JsonNode node, String path, List<String> out) {
+        String type = node.path("type").isArray() ? node.path("type").get(0).asText() : node.path("type").asText();
+        if (type.equals("string") && !node.has("maxLength") && !node.has("enum")) out.add(path);
+        if (type.equals("array") && !node.has("maxItems")) out.add(path);
+        node.path("properties").fields().forEachRemaining(e -> unbounded(e.getValue(), path + "/" + e.getKey(), out));
+        if (node.has("items")) unbounded(node.get("items"), path + "[]", out);
+    }
+
+    @Test
+    void aTextStoppedAtItsLimitIsCutBackToASentenceOrAWord() {
+        // Past half the limit, the last full sentence.
+        String two = "Шийдвэрийг хүлээн авснаас хойш ажлын 5 өдрийн дотор гомдол гаргана. Гомдлоо бичгээр гар";
+        assertThat(ChatService.cutBack(two, two.length()))
+                .isEqualTo("Шийдвэрийг хүлээн авснаас хойш ажлын 5 өдрийн дотор гомдол гаргана.");
+        // Else the last whole word, and "…".
+        String one = "Ослын дохионы гэрлээ асааж, ослын зогсолтын тэмдгийг тавьж, тээврийн хэрэгслийг хөдөлгө";
+        assertThat(ChatService.cutBack(one, one.length()))
+                .isEqualTo("Ослын дохионы гэрлээ асааж, ослын зогсолтын тэмдгийг тавьж, тээврийн хэрэгслийг…");
+        // Shorter than the limit, or ending a sentence at it: as written.
+        assertThat(ChatService.cutBack("Богино.", 300)).isEqualTo("Богино.");
+        assertThat(ChatService.cutBack("Яг дууссан.", 11)).isEqualTo("Яг дууссан.");
+        assertThat(ChatService.cutBack(null, 10)).isNull();
+
+        String step = "Осолд өртсөн хүнд эмнэлгийн анхны тусламж үзүүлж, түргэн тусламж дуудах, цагдаад мэдэгдэх ба "
+                + "хэргийн газрыг хамгаалж, гэрчүүдийн нэр, утасны дугаарыг тэмдэглэн авч, тээврийн хэрэгслийг хөдөлгө";
+        AnswerContract cut = ChatService.cutBack(new AnswerContract(null, List.of(step.substring(0, ChatService.STEP_CHARS)),
+                null, null, null, List.of(), AnswerContract.Confidence.HIGH, null, null));
+        assertThat(cut.immediateSteps().get(0)).endsWith("…").hasSizeLessThanOrEqualTo(ChatService.STEP_CHARS + 1);
+    }
 }

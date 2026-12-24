@@ -606,8 +606,9 @@ SPRING_PROFILES_ACTIVE=local,cpu,ollama java -jar backend/target/traffic-assista
 The profile "ollama" (`application-ollama.yml`) comes after "cpu" and keeps
 its smaller search results and sampling; it points the backend at Ollama,
 names the model, turns thinking off with `reasoning_effort: none` (Ollama's
-template ignores Qwen3's `/no_think`; `think: false` did not stop it either)
-and allows an answer 1,536 tokens.
+template ignores Qwen3's `/no_think`; `think: false` did not stop it either),
+holds the model to the answer's schema with a limit on every text and list
+(`app.llm.answer-limits`, item 39) and allows an answer 2,048 tokens.
 
 **Measured, 2026-12-24.** Ollama found 3.2 GB of the card free beside the
 desktop and put 58% of the model on it, 42% on the CPU. The model writes
@@ -1729,6 +1730,44 @@ the penalty parser.
     question), `ChatFlowDbTest` (the deadline calls before the model's
     turn, none for drunk driving), `ToolsDbTest` (the kinds a provision
     sets, not "other", not the civil code, none under the gate).
+39. **On Ollama an answer that copied provisions out was cut at the token
+    limit, and refused.** The prompt asks for one sentence a step; the 4B
+    wrote a provision, and the same one in several fields. On the profile
+    "ollama" the request now carries the answer's schema as
+    `response_format`, with a longest length for every text (the summary
+    300 characters, a step 140, an option's description 160, its cost 100)
+    and a largest count for every list (4 steps, 3 options, 3 citations);
+    Ollama turns a schema into a grammar and cannot write past it
+    (measured: a 60-character limit stopped the text at 60, a 2-item one
+    the list at 2, at the same 14 tokens a second, with the tools in the
+    request too). The longest answer the schema allows is some 1,800
+    tokens, so `max-tokens` there is 2,048. A text stopped at its limit is
+    cut back to its last sentence when that is past half of it, else to
+    its last word, and "…". Held to the schema the model writes only the
+    answer, no tool call: on Ollama it made none after the search anyway
+    (item 34), and the search and the deadlines are the service's (item
+    38). Measured on Ollama, one run each:
+
+    | Question | Tokens | Seconds | Result |
+    |---|---|---|---|
+    | Appeal window for a fine | 644 | 99 | served, the 5-working-day deadline linked |
+    | B licence, Cyrillic | 1,215 | 142 | served, the categories garbled |
+    | B licence, Latin letters | 732 | 97 | served, weak |
+    | Drunk driving | 1,378 | 178 | refused: "нэг сарын" (Замын хөдөлгөөний аюулгүй байдлын тухай хууль 27.1, a fine in minimum wages, copied out) |
+    | Accident | 1,539 | 211 | served with "Тооцоолсон хэмжээ: 1000000 МАН" |
+
+    None was cut; the accident answer would have been at the old 1,536.
+    Its amount was the model's: the money check knew ₮, төгрөг and нэгж,
+    not МАН. It now also reads MNT, МНТ and МАН (each a word of its own),
+    refuses a number of four digits or more in an option's cost that no
+    tool returned, whatever follows it, and drops an escalation of a word
+    or two ("мэдэхгүй"). Checked: `ChatPromptTest` (every text and list of
+    the schema has its limit, what the model is shown is unchanged, the
+    cut back), `AnswerLimitsFlowDbTest` (every request carries the schema
+    beside the configured model, limit and tools; a text stopped at its
+    limit is served cut back), `ChatFlowDbTest` (no schema by default),
+    `AnswerValidatorTest` (the currency's code, a bare number in a cost,
+    the escalation).
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -1746,10 +1785,14 @@ not мартсан). The reviewed answers' threshold rests on twelve paraphrases
 written for the test, not on real questions, and a meaning carried by a
 word rather than a letter or a digit ("хоёр дахь удаа", a second time) is
 not compared: write the other wordings, and try them with Турших. No
-reviewed answer has been written yet. On Ollama an answer that copies
-provisions out is still cut at the token limit (item 38), and the 4B's
-reading of Дүрэм 2.1 is often wrong: the licence questions want a reviewed
-answer.
+reviewed answer has been written yet. On Ollama the 4B's answers are
+short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
+so the licence questions want a reviewed answer; it writes "5 хоног" for a
+window of five working days, which the duration check, comparing numbers,
+lets through (the deadline shown under it says working days); and asked
+about drunk driving, the search on the profile "cpu" finds Замын
+хөдөлгөөний аюулгүй байдлын тухай хууль 27 (a fine in minimum wages) and
+Эрүүгийн хууль 16.2, not Зөрчлийн тухай хууль 14.7.
 
 ## Version notes
 
