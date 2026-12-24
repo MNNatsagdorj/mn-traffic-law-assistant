@@ -157,29 +157,48 @@ body {
 .intro-4 { animation: fade 300ms ease 120ms both; }
 
 /* A provision, a clause or a fine opened in place: its text unfolds from the
-   row, height and opacity together in 200ms, and folds back the same way, from
-   wherever it is if the row is clicked again halfway. Where the browser cannot
-   animate to the text's own height (Firefox and Safari at the time of writing)
-   the row opens at once, as before. */
+   row, height and opacity together in 200ms, and folds back a little faster
+   (150ms: the reader has already decided to close it), from wherever it is if
+   the row is clicked again halfway. Where the browser cannot animate to the
+   text's own height (Firefox and Safari at the time of writing) the row opens
+   at once, as before. */
 @supports (interpolate-size: allow-keywords) and selector(::details-content) {
   details.disclose { interpolate-size: allow-keywords; }
   details.disclose::details-content {
     block-size: 0;
     opacity: 0;
     overflow-y: clip;
-    transition: block-size 200ms var(--ease-out), opacity 200ms var(--ease-out),
-                content-visibility 200ms allow-discrete;
+    transition: block-size 150ms var(--ease-out), opacity 150ms var(--ease-out),
+                content-visibility 150ms allow-discrete;
   }
   details.disclose[open]::details-content {
     block-size: auto;
     opacity: 1;
+    transition-duration: 200ms;
   }
   @media (prefers-reduced-motion: reduce) {
     details.disclose::details-content {
-      transition: opacity 200ms var(--ease-out), content-visibility 200ms allow-discrete;
+      transition: opacity 150ms var(--ease-out), content-visibility 150ms allow-discrete;
     }
   }
 }
+
+/* Something that changes in place (the theme button's icon, a step's tick):
+   the new one sharpens into view from 90% and a 2px blur, so the change reads
+   as one thing turning into another rather than one replacing another.
+   Something that joins what is already there (the header's Шинэ асуулт
+   button) grows from 97%. Both 200ms, both transitions, so a second click
+   halfway turns them around. */
+.swap-in { transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), filter 200ms var(--ease-out); }
+.appear { transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+@starting-style {
+  .swap-in { opacity: 0; transform: scale(0.9); filter: blur(2px); }
+  .appear { opacity: 0; transform: scale(0.97); }
+}
+
+/* While the theme switches nothing fades (applyTheme in ThemeButton.tsx),
+   except the theme button's icon. */
+.theme-switch *:not(.swap-in), .theme-switch *::before, .theme-switch *::after { transition: none !important; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner { animation: spin 0.8s linear infinite; }
@@ -190,6 +209,9 @@ body {
   .enter, .step-enter, .intro-1, .intro-2, .intro-3, .intro-4 {
     animation-name: fade;
     animation-delay: 0ms;
+  }
+  @starting-style {
+    .swap-in, .appear { transform: none; filter: none; }
   }
   .spinner { animation-duration: 2.4s; }
 }

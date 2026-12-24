@@ -122,7 +122,7 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
                 + (current ? 'text-ink' : 'text-muted')}>
                 {current
                   ? <SpinnerIcon className="w-3.5 h-3.5 text-accent shrink-0" />
-                  : <CheckIcon className="w-3.5 h-3.5 text-success shrink-0" />}
+                  : <CheckIcon className={'w-3.5 h-3.5 text-success shrink-0' + (i >= known - 1 ? ' swap-in' : '')} />}
                 <span>{step}</span>
               </li>
             );

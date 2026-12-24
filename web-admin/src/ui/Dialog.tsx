@@ -1,4 +1,5 @@
 import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { SwapText } from './SwapText';
 
 /**
  * A modal form: Esc or Болих cancels. Keys pressed inside go no further, so
@@ -40,7 +41,7 @@ export function Dialog({ title, description, children, submitLabel, busy, error,
         <h2 className="text-[15px] font-semibold mb-1">{title}</h2>
         {description && <div className="text-[12.5px] text-muted mb-3 leading-relaxed">{description}</div>}
         {error && (
-          <p role="alert" className="m-0 mb-3 px-3 py-2 rounded-lg bg-warn-bg text-reject text-[13px]">{error}</p>
+          <p role="alert" className="alert-in m-0 mb-3 px-3 py-2 rounded-lg bg-warn-bg text-reject text-[13px]">{error}</p>
         )}
         <div className="flex flex-col gap-3">{children}</div>
         <div className="mt-4 flex justify-end gap-2">
@@ -53,7 +54,7 @@ export function Dialog({ title, description, children, submitLabel, busy, error,
                     className={'h-9 px-3.5 rounded-lg text-[13px] font-semibold disabled:opacity-60 press '
                       + (danger ? 'border border-reject text-reject hover:bg-warn-bg'
                                 : 'bg-primary text-white hover:opacity-90')}>
-              {submitLabel}
+              <SwapText text={submitLabel} />
             </button>
           )}
         </div>

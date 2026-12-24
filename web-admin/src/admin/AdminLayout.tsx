@@ -44,7 +44,7 @@ function Tab({ to, end, children }: { to: string; end?: boolean; children: strin
 /** A page's error line, as on the desk. */
 export function Alert({ children }: { children: string | null }) {
   if (!children) return null;
-  return <p role="alert" className="m-0 px-6 py-2.5 bg-warn-bg text-reject border-b border-reject text-[14px]">{children}</p>;
+  return <p role="alert" className="alert-in m-0 px-6 py-2.5 bg-warn-bg text-reject border-b border-reject text-[14px]">{children}</p>;
 }
 
 export const BUTTON = 'h-8 px-3 rounded-lg border border-line bg-card text-[12.5px] font-medium hover:bg-elevated disabled:opacity-50 press';

@@ -102,10 +102,32 @@
   .modal-backdrop { opacity: 0; }
   .modal { opacity: 0; transform: scale(0.96); }
 }
-/* Reduced motion: the panel only fades in. */
+/* A button whose words change with its state (Нэвтрэх → Шалгаж байна…): the
+   new words sharpen from a 2px blur, so the change reads as the same button
+   moving on rather than one label swapped for another. */
+.label-swap { display: inline-block; transition: filter 200ms ease, opacity 200ms ease; }
+@starting-style { .label-swap { filter: blur(2px); opacity: 0.7; } }
+
+/* An alert that appears in a page or a form fades in. It does not move: it
+   already pushes down what is under it. */
+.alert-in { transition: opacity 200ms var(--ease-out); }
+@starting-style { .alert-in { opacity: 0; } }
+
+/* Sign-in's two steps: the code step comes in from the right, and Буцах
+   brings the password step back from the left, the way the steps run. */
+.step-in { transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out); }
+@starting-style {
+  .step-in.from-right { opacity: 0; transform: translateX(16px); }
+  .step-in.from-left { opacity: 0; transform: translateX(-16px); }
+}
+
+/* While the theme switches nothing fades (applyTheme in ThemeToggle.tsx). */
+.theme-switch *, .theme-switch *::before, .theme-switch *::after { transition: none !important; }
+
+/* Reduced motion: the dialog and the sign-in steps only fade in. */
 @media (prefers-reduced-motion: reduce) {
   @starting-style {
-    .modal { transform: none; }
+    .modal, .step-in.from-right, .step-in.from-left { transform: none; }
   }
 }
 

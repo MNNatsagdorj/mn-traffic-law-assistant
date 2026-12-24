@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router';
 import { ApiError, messageOf, type LoginStep } from '../api/client';
 import { Brand } from '../ui/Brand';
 import { QrCode } from '../ui/QrCode';
+import { SwapText } from '../ui/SwapText';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { homeOf } from '../lib/roles';
 import { useAuth } from './AuthProvider';
@@ -30,6 +31,8 @@ export function LoginPage() {
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Which way the last move between the two steps went; none on arrival.
+  const [came, setCame] = useState<'from-right' | 'from-left' | null>(null);
 
   if (me?.authenticated) {
     const from = (location.state as { from?: string } | null)?.from;
@@ -43,6 +46,7 @@ export function LoginPage() {
     setError(null);
     try {
       setStep(await signIn(username, password));
+      setCame('from-right');
       setCode('');
     } catch (err) {
       setError(messageOf(err));
@@ -54,6 +58,7 @@ export function LoginPage() {
 
   const startAgain = (message: string | null) => {
     setStep(null);
+    setCame('from-left');
     setCode('');
     setError(message);
   };
@@ -78,7 +83,7 @@ export function LoginPage() {
 
   const shown = error ?? (step ? null : notice);
   const alert = shown && (
-    <p role="alert" className="m-0 px-3 py-2 rounded-lg bg-warn-bg text-reject text-[13px]">{shown}</p>
+    <p role="alert" className="alert-in m-0 px-3 py-2 rounded-lg bg-warn-bg text-reject text-[13px]">{shown}</p>
   );
 
   return (
@@ -86,8 +91,9 @@ export function LoginPage() {
       <div className="flex justify-end p-3"><ThemeToggle /></div>
       <main className="flex-1 flex items-start sm:items-center justify-center px-4 pb-16">
         {!step ? (
-          <form onSubmit={submitPassword} aria-label="Нэвтрэх"
-                className="w-full max-w-sm bg-card border border-line rounded-card p-6 flex flex-col gap-4">
+          <form key="password" onSubmit={submitPassword} aria-label="Нэвтрэх"
+                className={'w-full max-w-sm bg-card border border-line rounded-card p-6 flex flex-col gap-4'
+                  + (came === 'from-left' ? ' step-in from-left' : '')}>
             <Brand subtitle="Удирдлагын хэсэг" />
             {alert}
             <label className="flex flex-col gap-1.5 text-[12.5px] font-medium text-muted">
@@ -101,7 +107,7 @@ export function LoginPage() {
                      autoComplete="current-password" required />
             </label>
             <button type="submit" disabled={busy} className={SUBMIT}>
-              {busy ? 'Шалгаж байна…' : 'Үргэлжлүүлэх'}
+              <SwapText text={busy ? 'Шалгаж байна…' : 'Үргэлжлүүлэх'} />
             </button>
             <p className="m-0 text-[12.5px] text-muted leading-relaxed">
               Нууц үгийн дараа баталгаажуулах аппын 6 оронтой код асууна. Зөвхөн дотоод сүлжээнээс. 30 минут
@@ -109,9 +115,10 @@ export function LoginPage() {
             </p>
           </form>
         ) : (
-          <form onSubmit={submitCode} aria-label="Баталгаажуулах код"
+          <form key="code" onSubmit={submitCode} aria-label="Баталгаажуулах код"
                 className={'w-full bg-card border border-line rounded-card p-6 flex flex-col gap-4 '
-                  + (step.next === 'setup' ? 'max-w-md' : 'max-w-sm')}>
+                  + (step.next === 'setup' ? 'max-w-md' : 'max-w-sm')
+                  + (came === 'from-right' ? ' step-in from-right' : '')}>
             <Brand subtitle="Удирдлагын хэсэг" />
             {step.next === 'setup' && step.secret && step.otpauthUri ? (
               <div className="flex flex-col gap-3">
@@ -149,7 +156,7 @@ export function LoginPage() {
                      placeholder="000000" required autoFocus />
             </label>
             <button type="submit" disabled={busy} className={SUBMIT}>
-              {busy ? 'Шалгаж байна…' : 'Нэвтрэх'}
+              <SwapText text={busy ? 'Шалгаж байна…' : 'Нэвтрэх'} />
             </button>
             <button type="button" onClick={() => startAgain(null)}
                     className="h-8 text-[12.5px] text-muted hover:text-ink">

@@ -55,11 +55,13 @@ export function Shell() {
                 </span>
               )}
               {turns.length > 0 && (
-                <button type="button" onClick={startOver}
-                        className="inline-flex items-center gap-1.5 h-11 px-3 rounded-lg border border-line text-[14px] font-medium hover:bg-surface press">
-                  <PlusIcon className="w-3.5 h-3.5" />
-                  <span>Шинэ асуулт</span>
-                </button>
+                <span className="appear inline-flex">
+                  <button type="button" onClick={startOver}
+                          className="inline-flex items-center gap-1.5 h-11 px-3 rounded-lg border border-line text-[14px] font-medium hover:bg-surface press">
+                    <PlusIcon className="w-3.5 h-3.5" />
+                    <span>Шинэ асуулт</span>
+                  </button>
+                </span>
               )}
               <ThemeButton />
             </div>

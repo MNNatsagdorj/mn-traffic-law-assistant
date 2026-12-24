@@ -101,7 +101,7 @@ function ClauseRow({ article, text, query }: { article: string; text: string; qu
           <span className="flex-1 min-w-0 text-[15px] leading-[1.55] line-clamp-2 group-open:line-clamp-none break-words">
             <Preview line={withoutNumber(preview, article)} query={query} />
           </span>
-          <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform duration-200 ease-out group-open:rotate-180" />
+          <ChevronIcon className="w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform duration-150 group-open:duration-200 ease-out group-open:rotate-180" />
         </summary>
         {rest && (
           <p className="px-4 pb-3.5 pl-[3.9rem] -mt-1 text-[15px] leading-[1.65] whitespace-pre-line break-words">
