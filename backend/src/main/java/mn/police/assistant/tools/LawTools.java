@@ -141,7 +141,7 @@ public class LawTools {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.SEARCH);
         List<SearchHit> hits = retriever.search(query, laws, searchHits).stream()
-                .map(c -> hit(c, cut(c.text(), hitChars)))
+                .map(c -> hit(c, excerpt(c.text(), query, hitChars)))
                 .toList();
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
@@ -337,6 +337,77 @@ public class LawTools {
 
     static String cut(String s, int chars) {
         return s.length() <= chars ? s : s.substring(0, chars) + "…";
+    }
+
+    /** The letters a word is matched by: Mongolian adds its endings to the stem (хасах, хасаж). */
+    static final int STEM = 4;
+
+    /** Where parts were left out of an excerpt. */
+    static final String GAP = "…\n";
+
+    /**
+     * What the model is shown of a hit longer than {@code chars}: the line
+     * before its first part (a sub-chunk's heading), then the parts that
+     * share the most words with the query, in the order they are printed,
+     * with {@link #GAP} where parts are left out. A word is matched by its
+     * first {@link #STEM} letters, and a word fewer of the hit's parts hold
+     * counts for more. When no part shares a word with the query, the hit's
+     * opening, as before.
+     *
+     * <p>The opening alone hid what was found. Asked about drunk driving,
+     * the search found Зөрчлийн тухай хууль 14.7:p1, then parts 1–6 in
+     * 1,758 characters, and the cpu profile showed the model its first 700:
+     * parts 1, 2 and 4. Part 5, the drunk-driving offence, started at
+     * character 712. That law is now cut one part per chunk (README item
+     * 40); the other laws' long articles are not.
+     */
+    static String excerpt(String text, String query, int chars) {
+        if (text.length() <= chars) return text;
+        List<Integer> starts = Chunk.partStarts(text);
+        Set<String> asked = new java.util.LinkedHashSet<>(stems(String.join(" ", HybridRetriever.lexicalTerms(query))));
+        if (starts.size() < 2 || asked.isEmpty()) return cut(text, chars);
+        String head = text.substring(0, starts.get(0));
+        List<String> parts = new ArrayList<>();
+        for (int i = 0; i < starts.size(); i++) {
+            parts.add(text.substring(starts.get(i), i + 1 < starts.size() ? starts.get(i + 1) : text.length()));
+        }
+        List<Set<String>> held = parts.stream().map(LawTools::stems).toList();
+        double[] score = new double[parts.size()];
+        for (String s : asked) {
+            long holding = held.stream().filter(h -> h.contains(s)).count();
+            if (holding == 0) continue;
+            double weight = Math.log(1 + (double) parts.size() / holding);
+            for (int i = 0; i < parts.size(); i++) if (held.get(i).contains(s)) score[i] += weight;
+        }
+        List<Integer> best = java.util.stream.IntStream.range(0, parts.size()).boxed()
+                .filter(i -> score[i] > 0)
+                .sorted((a, b) -> Double.compare(score[b], score[a]))
+                .toList();
+        if (best.isEmpty()) return cut(text, chars);
+        boolean[] keep = new boolean[parts.size()];
+        int used = head.length();
+        for (int i : best) {
+            int length = parts.get(i).length() + GAP.length();
+            // The best part is shown even when it alone is over the limit.
+            if (used + length > chars && used > head.length()) continue;
+            keep[i] = true;
+            used += length;
+        }
+        StringBuilder out = new StringBuilder(head);
+        for (int i = 0; i < parts.size(); i++) {
+            if (keep[i]) out.append(parts.get(i));
+            else if (i == 0 || keep[i - 1]) out.append(GAP);
+        }
+        return cut(out.toString().strip(), chars);
+    }
+
+    /** The first {@link #STEM} letters of each word of {@code text} that has as many, lower-cased. */
+    static Set<String> stems(String text) {
+        Set<String> out = new java.util.HashSet<>();
+        for (String w : text.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}]+")) {
+            if (w.length() >= STEM) out.add(w.substring(0, STEM));
+        }
+        return out;
     }
 
     public record SearchHit(String chunkId, String lawId, String article,

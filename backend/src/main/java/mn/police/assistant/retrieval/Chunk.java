@@ -52,18 +52,42 @@ public record Chunk(String chunkId, String lawId, String article, String part,
     }
 
     /**
+     * Where each part of a text starts: the numbered lines no deeper than the
+     * first one, so that the items of a part (5.1, 5.2) stay in it. In
+     * 14.7:p1 the lines "1.", "2.", "4.", "5.", "6."; in a sub-chunk that
+     * opens at an item (13.10:p5.4), "5.4.", "5.5." and "6.".
+     */
+    public static List<Integer> partStarts(String text) {
+        List<Integer> out = new ArrayList<>();
+        if (text == null) return out;
+        Matcher m = NUMBERED_LINE.matcher(text);
+        int depth = -1;
+        while (m.find()) {
+            int d = m.group(1).split("\\.").length;
+            if (depth < 0) depth = d;
+            if (d <= depth) out.add(m.start());
+        }
+        return out;
+    }
+
+    /**
      * The citation of what was shown from this chunk. A sub-chunk of a long
      * article holds several parts (14.7:p1 holds parts 1 to 6; 13.10:p5.4
-     * holds items 5.4 to 5.6 and part 6) and is cited from its first number
-     * to the last one shown: "14.7 дугаар зүйлийн 1–6 дахь хэсэг". Cited by
-     * its first alone, it told a model that an offence of part 6 was part 1,
-     * and the model asked calculatePenalty for part 1's fine.
+     * holds items 5.4 to 5.6 and part 6) and is cited from the first number
+     * shown to the last: "14.7 дугаар зүйлийн 1–6 дахь хэсэг". Cited by its
+     * first alone, it told a model that an offence of part 6 was part 1, and
+     * the model asked calculatePenalty for part 1's fine. What is shown may
+     * start after the chunk's first part (LawTools.excerpt). A part shown
+     * with its items (5, 5.1, 5.3) is that part: "5 дахь хэсэг".
      */
     public String citationOf(String shown) {
         if (part == null || !NUMBERED.matcher(part).matches()) return citation();
         List<String> numbers = numbersIn(shown);
-        String last = numbers.isEmpty() ? part : numbers.get(numbers.size() - 1);
-        return citation(compare(last, part) > 0 ? part + "–" + last : part);
+        if (numbers.isEmpty()) return citation(part);
+        String first = compare(numbers.get(0), part) > 0 ? numbers.get(0) : part;
+        String last = numbers.get(numbers.size() - 1);
+        boolean range = compare(last, first) > 0 && !last.startsWith(first + ".");
+        return citation(range ? first + "–" + last : first);
     }
 
     /** Order of two numbers as printed: 5.4 < 6, 12 < 12¹ < 13, 5 < 5.1. */

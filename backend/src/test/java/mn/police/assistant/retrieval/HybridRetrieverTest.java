@@ -56,6 +56,20 @@ class HybridRetrieverTest {
                 "13.10 дугаар зүйл. Мал\n5.4.Нэг;\n5.5.Хоёр;\n6.Гурав.", null, 0);
         assertThat(p54.citationOf(p54.text())).isEqualTo("13.10 дугаар зүйлийн 5.4–6 дахь хэсэг");
         assertThat(p54.citationOf(p54.text().substring(0, p54.text().indexOf("6.")))).isEqualTo("13.10 дугаар зүйлийн 5.4–5.5 дахь хэсэг");
+        // Its parts start at the lines no deeper than the first: the items of 5 stay in 5.
+        assertThat(Chunk.partStarts(text)).extracting(i -> text.substring(i, i + 2))
+                .containsExactly("1.", "2.", "5.", "6.");
+        assertThat(Chunk.partStarts(p54.text())).extracting(i -> p54.text().substring(i, i + 3))
+                .containsExactly("5.4", "5.5", "6.Г");
+        // Shown from a later part on (an excerpt): cited from there. A part
+        // with its items, alone, is that part.
+        assertThat(p1.citationOf("14.7 дугаар зүйл. Х\n…\n5.Жолооч:\n5.1.согтуурсан;\n…"))
+                .isEqualTo("14.7 дугаар зүйлийн 5 дахь хэсэг");
+        assertThat(p1.citationOf("14.7 дугаар зүйл. Х\n…\n5.Жолооч:\n5.1.согтуурсан;\n6.Ядарсан."))
+                .isEqualTo("14.7 дугаар зүйлийн 5–6 дахь хэсэг");
+        var p5 = new Chunk("zorchil:14.7:p5", "zorchil", "14.7", "5", p1.headingPath(),
+                "14.7 дугаар зүйл. Х\n5.Жолооч:\n5.1.согтуурсан;\n5.3.зайлсхийсэн бол торгоно.", null, 0);
+        assertThat(p5.citationOf(p5.text())).isEqualTo("14.7 дугаар зүйлийн 5 дахь хэсэг");
         assertThat(p1.citationOf(text.substring(0, text.indexOf("6.Ядарсан")))).isEqualTo("14.7 дугаар зүйлийн 1–5.3 дахь хэсэг");
         // Cut to fit: the parts left in what was shown.
         assertThat(p1.citationOf(text.substring(0, text.indexOf("5.Жолооч")))).isEqualTo("14.7 дугаар зүйлийн 1–2 дахь хэсэг");

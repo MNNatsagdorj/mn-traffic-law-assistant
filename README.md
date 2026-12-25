@@ -409,6 +409,9 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "D:\\workspaceLocal\\police_chatbot:/work"
   sh -c "pip install -q requests beautifulsoup4 lxml && python fetch_legalinfo.py --out corpus.new.jsonl"
 ```
 
+Text struck through on the page is repealed and is left out (item 40);
+`python fetch_legalinfo.py --self-test` and `python ingest_legalinfo.py`
+check that, and the rest of the splitting, without fetching anything.
 Diff `corpus.new.jsonl` against `corpus.jsonl` (chunk ids added, removed,
 changed; check that 3.4 and 14.7 did not move unnoticed), replace
 `corpus.jsonl`, back the database up (`pg_dump -Fc`), and load with
@@ -1768,6 +1771,86 @@ the penalty parser.
     limit is served cut back), `ChatFlowDbTest` (no schema by default),
     `AnswerValidatorTest` (the currency's code, a bare number in a cost,
     the escalation).
+40. **Repealed law was loaded as law in force, and the search hid what it
+    found.** Asked about drunk driving, the search on the profile "cpu"
+    found Замын хөдөлгөөний аюулгүй байдлын тухай хууль 27 first, and the
+    model copied out its fine in minimum monthly wages (item 39). That
+    article was repealed on 2015-12-04. legalinfo.mn keeps repealed text on
+    the consolidated page, struck through (`<s>`, `<strike>`), beside the
+    note that repealed it, and strikes a word an amendment took out of a
+    sentence that stays. `fetch_legalinfo.py` unwrapped those tags as
+    formatting, so all of it was loaded, 375 struck passages and some 65,000
+    characters:
+    - articles 26–54 of Замын хөдөлгөөний аюулгүй байдлын тухай хууль;
+    - part 3 of Зөрчлийн тухай хууль 14.7, drunk driving, repealed on
+      2023-12-07. Part 5, rewritten the same day, is the offence now. Part
+      3.2's 400 units and licence year were served as a fine of their own;
+    - the old 70 km/h of Дүрэм 12.5.
+
+    Struck text is now left out, as is text styled line-through. A note that
+    a whole article was repealed no longer counts as an amendment of the
+    article before it (`ingest_legalinfo.py`).
+
+    Found, the provision was still not shown. 14.7:p1 held parts 1–6 in
+    1,758 characters, and the model was shown its first 700; part 5 starts
+    at character 712. Two changes:
+    - Зөрчлийн тухай хууль's long articles are cut one part per chunk
+      (`split_long_article(one_part_each=True)`). Each of its parts is an
+      offence with its own fine. Grouped up to 1,800 characters, unrelated
+      offences shared one vector. The other laws are cut as before, byte
+      for byte.
+    - A hit longer than `hit-chars` shows its heading line and the parts
+      that share the most words with the query, matched by their first four
+      letters, a rarer word counting more, in order, with "…" where parts
+      are left out (`LawTools.excerpt`). With no word in common it shows
+      its opening, as before. It is cited from the first part shown, and a
+      part shown with its items as that part: "14.7 дугаар зүйлийн 5 дахь
+      хэсэг", not "5–5.3".
+
+    The reload used the 2026-12-22 cache, with no fetch:
+    - chunks: 2,100 became 2,675. Зөрчлийн тухай хууль went from 429 to
+      1,073, 125 repealed chunks were removed, and 1,020 were embedded
+      again;
+    - fine rows: 2,489 became 2,426, seven of them in chapter 14, 14.7
+      part 3.2 among them;
+    - deadline rows: 156 became 149.
+
+    No review decision, reviewed answer or procedure existed to carry over.
+    Dense retrieval on the benchmark questions, by `RetrievalBenchmarkTest`'s
+    rule:
+
+    | Questions | Corpus | R@1 | R@5 | R@8 | R@10 | R@20 | MRR |
+    |---|---|---|---|---|---|---|---|
+    | answerable (55) | before | 0.455 | 0.727 | 0.782 | 0.800 | 0.836 | 0.595 |
+    | | repealed text removed | 0.564 | 0.691 | 0.727 | 0.782 | 0.855 | 0.643 |
+    | | and one part per chunk | 0.545 | 0.745 | 0.800 | 0.800 | 0.873 | 0.652 |
+    | procedural (16) | before | 0.562 | 0.750 | 0.750 | 0.750 | 0.812 | 0.632 |
+    | | after both | 0.562 | 0.750 | 0.812 | 0.812 | 0.875 | 0.644 |
+
+    Removing the repealed text alone moved the 1,800-character groups of
+    14.7, and the phone question lost the article: 2nd became beyond the
+    20th. One part per chunk brought it back to 7th. Tried on chapter 14
+    alone first, it beat parts grouped up to 700 characters (R@5 0.745
+    against 0.727).
+
+    | Question | Before | After |
+    |---|---|---|
+    | "Согтуугаар жолоо барьсан бол үнэмлэхийг хэдэн жилээр хасдаг вэ?" | 8th | 2nd |
+    | "Согтуугаар баригдлаа. Одоо юу болох вэ…" | beyond the 20th | 6th |
+    | The drunk-driving question of item 39 | 14.7:p1 6th, part 5 not shown | 14.7:p5 1st, all 554 characters shown |
+
+    Asked again on Ollama, the answer was refused after 225 s for "нэг
+    жилээс". That is a licence term from Эрүүгийн хууль 27.10, found beside
+    14.7, and no tool returned it: the 4B did not call `calculatePenalty`.
+
+    Checked:
+    - `fetch_legalinfo.py --self-test`;
+    - `ingest_legalinfo.py`: struck text, a repealed article's note, one
+      part per chunk, grouping as before;
+    - `LawToolsTest`: the excerpt and its citation;
+    - `HybridRetrieverTest`: where parts start, the citation;
+    - `ChatFlowDbTest`: a hit is cited from the first part shown;
+    - the whole suite: 199 tests.
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -1789,10 +1872,18 @@ reviewed answer has been written yet. On Ollama the 4B's answers are
 short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
 so the licence questions want a reviewed answer; it writes "5 хоног" for a
 window of five working days, which the duration check, comparing numbers,
-lets through (the deadline shown under it says working days); and asked
-about drunk driving, the search on the profile "cpu" finds Замын
-хөдөлгөөний аюулгүй байдлын тухай хууль 27 (a fine in minimum wages) and
-Эрүүгийн хууль 16.2, not Зөрчлийн тухай хууль 14.7.
+lets through (the deadline shown under it says working days). On Ollama
+the 4B does not call `calculatePenalty` (item 40), so an answer about a
+fine has no amount, and a licence term or detention it writes out is
+refused. The service could look up the penalty of a part it found, as it
+looks up deadlines (item 38). Some wordings still miss Зөрчлийн тухай хууль
+14.7: "Согтуугаар машин жолоодвол … торгууль" finds 14.6.6 first
+(permitting a drunk driver onto the road), "Архи уучихаад …" no part of
+14.7, and the phone question finds 14.7 7th, not 2nd. Some articles that an
+amendment inserted are headed on the page without "дугаар зүйл"
+("11.34.Мөнгөн зээлийн …", "10.14.Аялал жуулчлалын …"), and are read as
+part of the article before them. Their parts are cited as that article's:
+nine chunk ids end in "-2".
 
 ## Version notes
 

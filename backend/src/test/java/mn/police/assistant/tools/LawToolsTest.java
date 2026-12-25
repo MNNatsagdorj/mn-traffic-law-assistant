@@ -46,6 +46,56 @@ class LawToolsTest {
         assertThat(LawTools.withinBudget(three, 10_000)).isEqualTo(three);
     }
 
+    /** The shape of Зөрчлийн тухай хууль 14.7:p1 since part 3 was repealed, each part padded to length. */
+    static final String HEAD = "14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих\n";
+    static final String P1 = "1.Тээврийн хэрэгсэл жолоодох эрхгүй хүн тээврийн хэрэгсэл жолоодсон бол торгоно."
+            + " Энэ хэсэгт хамаарах бусад нөхцөл.".repeat(4) + "\n";
+    static final String P2 = "2.Эрхгүй хүнд тээврийн хэрэгслийн жолоог шилжүүлсэн бол торгоно."
+            + " Энэ хэсэгт хамаарах бусад нөхцөл.".repeat(4) + "\n";
+    static final String P5 = "5.Жолооч:\n5.1.согтуурсан, мансуурсан үедээ тээврийн хэрэгсэл жолоодсон;\n"
+            + "5.3.согтуурсан эсэхийг шалгуулахаас зайлсхийсэн бол эрхийг нэг жилийн хугацаагаар хасаж"
+            + " торгох, эсхүл баривчлах шийтгэл оногдуулна.\n";
+    static final String P6 = "6.Өвчтэй, эсхүл ядарсан үедээ тээврийн хэрэгсэл жолоодсон бол торгоно."
+            + " Энэ хэсэгт хамаарах бусад нөхцөл.".repeat(4);
+    static final String TEXT = HEAD + P1 + P2 + P5 + P6;
+
+    @Test
+    void aLongHitShowsThePartsThatShareTheQuestionsWords() {
+        assertThat(TEXT.length()).isGreaterThan(700);
+        String shown = LawTools.excerpt(TEXT, "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?", 400);
+        // Part 5 holds "согт" and "шийт", which no other part does; "жоло" is in every part.
+        assertThat(shown).isEqualTo(HEAD + LawTools.GAP + P5 + LawTools.GAP.strip());
+        assertThat(shown.length()).isLessThanOrEqualTo(400);
+        // Room for more: the next best fill it, in the order they are printed.
+        String more = LawTools.excerpt(TEXT, "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?", 600);
+        assertThat(more).startsWith(HEAD + P1).contains(P5).doesNotContain(P2.strip()).doesNotContain(P6);
+        // Endings differ, the stem is the same: хасах, хасаж.
+        assertThat(LawTools.excerpt(TEXT, "Эрхийг хэдэн жил хасах вэ?", 400)).contains(P5);
+    }
+
+    @Test
+    void aHitIsShownFromItsOpeningWhenNoPartSharesAWordOrItFits() {
+        // No word of the query in any part: the opening, as before.
+        assertThat(LawTools.excerpt(TEXT, "Гэрлэлт цуцлуулах", 300)).isEqualTo(LawTools.cut(TEXT, 300));
+        // Only words too short to match, or none.
+        assertThat(LawTools.excerpt(TEXT, "юу вэ?", 300)).isEqualTo(LawTools.cut(TEXT, 300));
+        // Short enough: all of it.
+        assertThat(LawTools.excerpt(TEXT, "согтуу", TEXT.length())).isEqualTo(TEXT);
+        // No parts to choose from.
+        String plain = "а".repeat(900);
+        assertThat(LawTools.excerpt(plain, "согтуу", 300)).isEqualTo(LawTools.cut(plain, 300));
+        // A best part longer than the limit is still shown, cut.
+        assertThat(LawTools.excerpt(TEXT, "согтуу", 200)).hasSize(201).startsWith(HEAD + LawTools.GAP + "5.Жолооч:");
+    }
+
+    @Test
+    void anExcerptIsCitedByThePartsItShows() {
+        var p1 = new mn.police.assistant.retrieval.Chunk("zorchil:14.7:p1", "zorchil", "14.7", "1",
+                HEAD.strip(), TEXT, null, 0);
+        String shown = LawTools.excerpt(TEXT, "Согтуу жолоодсон бол ямар шийтгэл вэ?", 400);
+        assertThat(p1.citationOf(shown)).isEqualTo("14.7 дугаар зүйлийн 5 дахь хэсэг");
+    }
+
     @Test
     void theBudgetIsCheckedAtStart() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> new LawTools(null, null, true, false, 0, 1200, 0))

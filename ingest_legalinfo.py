@@ -78,10 +78,17 @@ def norm(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text)
 
 
+REPEALED_WHOLE_RE = re.compile(r"^/\s*Энэ\s+(?:зүйлийг|бүлгийг)\s[^/]*хүчингүй\s+болсонд\s+тооцсон")
+
+
 def strip_amendments(text: str):
-    """Return (clean_text, [amendment_notes])."""
+    """Return (clean_text, [amendment_notes]).
+
+    A note that a whole article or chapter was repealed is not one of the
+    text's own: fetch_legalinfo drops the repealed text, struck through on the
+    page, and its note is left behind at the end of the article before it."""
     notes = [m.group(0) for m in AMENDMENT_RE.finditer(text)]
-    return AMENDMENT_RE.sub(" ", text), notes
+    return AMENDMENT_RE.sub(" ", text), [n for n in notes if not REPEALED_WHOLE_RE.match(n)]
 
 
 def tidy(text: str) -> str:
@@ -209,37 +216,59 @@ def split_document(body: str, law_id: str):
     return list(split_clauses(body, law_id))
 
 
-def split_long_article(rec, max_chars=1800):
+def split_long_article(rec, max_chars=1800, one_part_each=False):
     """Articles like 14.7 have 50+ хэсэг. Sub-chunk on part numbers, but repeat
     the article heading in every sub-chunk so the article number stays in the
-    embedded text."""
-    if len(rec["text"]) <= max_chars:
-        return [rec]
-    bounds = [m.start() for m in PART_RE.finditer(rec["text"])] + [len(rec["text"])]
-    out, buf, buf_start = [], "", None
-    seen = {}
+    embedded text.
 
-    def emit(part, text):
+    one_part_each: one sub-chunk per хэсэг (a part longer than max_chars is
+    still split, at its items). For Зөрчлийн тухай хууль: each part of its
+    articles ("… хууль зөрчих") is an offence of its own with its own fine,
+    and parts grouped up to max_chars put unrelated offences in one vector.
+    Measured on its chapter 14 (README item 40), dense search found the
+    expected article in the first five for 41 of 55 questions instead of 38,
+    drunk driving ("хэдэн жилээр хасдаг") at 2 instead of 10."""
+    text = rec["text"]
+    if len(text) <= max_chars:
+        return [rec]
+    groups = None
+    if one_part_each:
+        tops = [m.start() for m in PART_RE.finditer(text) if "." not in m.group(1)]
+        if len(tops) >= 2:
+            # Text before the first part, if any, stays with it.
+            starts = [0] + tops[1:]
+            groups = []
+            for a, b in zip(starts, starts[1:] + [len(text)]):
+                groups.extend([text[a:b]] if b - a <= max_chars else _grouped(text[a:b], max_chars))
+    out, seen = [], {}
+    for g in groups if groups is not None else _grouped(text, max_chars):
         # legalinfo prints an amended part twice — the text in force now and
         # the text that takes effect on a future date — so the same part
         # number can open two sub-chunks. Keep `part` as printed; make the id
         # unique with an ordinal suffix.
+        pm = PART_RE.search(g)
+        part = pm.group(1) if pm else "0"
         n = seen[part] = seen.get(part, 0) + 1
         cid = f"{rec['chunk_id']}:p{part}" + (f"-{n}" if n > 1 else "")
         out.append({**rec, "chunk_id": cid, "part": part,
-                    "text": f"{rec['heading_path']}\n{text.strip()}"})
+                    "text": f"{rec['heading_path']}\n{g.strip()}"})
+    return out
 
+
+def _grouped(text, max_chars):
+    """The text from its first numbered line on, cut at numbered lines into
+    pieces of up to max_chars (a piece holding one part is longer if the
+    part is)."""
+    bounds = [m.start() for m in PART_RE.finditer(text)] + [len(text)]
+    out, buf = [], ""
     for a, b in zip(bounds, bounds[1:]):
-        piece = rec["text"][a:b]
+        piece = text[a:b]
         if buf and len(buf) + len(piece) > max_chars:
-            emit(buf_start, buf)
-            buf, buf_start = "", None
-        if buf_start is None:
-            pm = PART_RE.match(rec["text"], a)
-            buf_start = pm.group(1) if pm else str(a)
+            out.append(buf)
+            buf = ""
         buf += piece
     if buf.strip():
-        emit(buf_start, buf)
+        out.append(buf)
     return out
 
 
@@ -293,6 +322,39 @@ if __name__ == "__main__":
     clean, notes = strip_amendments(deferred)
     assert len(notes) == 1 and "дагаж мөрдөнө" not in clean, clean
     assert latest_amendment_year(notes) == 2026
+
+    # A whole article repealed: fetch_legalinfo drops its struck text, and the
+    # note left at the end of the article before is not that article's.
+    repealed = ("25 дугаар зүйл.Жолоочийн үүрэг\n25.1.Жолооч замын хөдөлгөөний дүрмийг баримтална.\n"
+                "/Энэ хэсгийг 2020 оны 01 дүгээр сарын 10-ны өдрийн хуулиар өөрчлөн найруулсан./\n"
+                "/Энэ зүйлийг 2015 оны 12 дугаар сарын 04-ний өдрийн хуулиар хүчингүй болсонд тооцсон/\n"
+                "55 дугаар зүйл.Хууль хүчин төгөлдөр болох\n"
+                "55.1.Энэ хуулийг 2016 оны 01 дүгээр сарын 01-ний өдрөөс эхлэн дагаж мөрдөнө.\n")
+    rep_recs = list(split_articles(repealed, "zamiin_ab"))
+    assert [r["article"] for r in rep_recs] == ["25", "55"], [r["article"] for r in rep_recs]
+    assert len(rep_recs[0]["amendment_notes"]) == 1 and rep_recs[0]["last_amended_year"] == 2020
+    assert "хүчингүй" not in rep_recs[0]["text"]
+    # One part per chunk: the items of a part stay in it, and a long article's
+    # parts are not grouped.
+    long_rec = {"chunk_id": "zorchil:14.7", "law": "zorchil", "article": "14.7",
+                "heading_path": "14.7 дугаар зүйл. Х",
+                "text": ("1.Эрхгүй жолоодсон бол торгоно.\n"
+                         "5.Жолооч:\n5.1.согтуурсан үедээ жолоодсон;\n5.3.зайлсхийсэн бол торгоно.\n"
+                         "6.Ядарсан үедээ жолоодсон бол торгоно.\n")}
+    each = split_long_article(long_rec, max_chars=80, one_part_each=True)
+    assert [c["chunk_id"] for c in each] == ["zorchil:14.7:p1", "zorchil:14.7:p5", "zorchil:14.7:p6"], \
+        [c["chunk_id"] for c in each]
+    assert each[1]["text"] == "14.7 дугаар зүйл. Х\n5.Жолооч:\n5.1.согтуурсан үедээ жолоодсон;\n5.3.зайлсхийсэн бол торгоно."
+    # A part longer than the limit is still cut, at its items.
+    parts = [c["part"] for c in split_long_article(long_rec, max_chars=50, one_part_each=True)]
+    assert parts == ["1", "5", "5.3", "6"], parts
+    # Grouped up to the limit, as before: part 5's first line went with part 1.
+    parts = [c["part"] for c in split_long_article(long_rec, max_chars=60)]
+    assert parts == ["1", "5.1", "5.3", "6"], parts
+    # A part repealed is the article's own amendment.
+    _, part_notes = strip_amendments("3.Жолооч. /Энэ хэсгийг 2023 оны 01 дүгээр сарын 06-ны "
+                                     "өдрийн хуулиар хүчингүй болсонд тооцсон./")
+    assert latest_amendment_year(part_notes) == 2023
 
     # Замын хөдөлгөөний дүрэм format: no зүйл marker, decimal clauses, and a
     # section title written as a spelled-out ordinal.

@@ -91,9 +91,10 @@ public class HybridRetriever {
     /**
      * Lower-cased letter runs of four or more characters, stop words removed,
      * at most 16. Shorter runs are mostly particles (бол, уу, юу, вэ) and give
-     * trigram matches all over the corpus.
+     * trigram matches all over the corpus. Also what LawTools.excerpt picks
+     * a long hit's parts by.
      */
-    static List<String> lexicalTerms(String query) {
+    public static List<String> lexicalTerms(String query) {
         if (query == null) return List.of();
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
         for (String w : query.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}]+")) {

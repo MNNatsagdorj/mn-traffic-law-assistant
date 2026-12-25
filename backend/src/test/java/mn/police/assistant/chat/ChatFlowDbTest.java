@@ -165,7 +165,9 @@ class ChatFlowDbTest {
         AnswerContract a = chat.answer("Согтуу жолоодсон");
 
         // What the model was handed: a hit that holds several parts is cited
-        // from its first number to the last one in the text it was shown.
+        // from the first number to the last one in the text it was shown
+        // (from its own first part, or from where its excerpt starts); one
+        // part with its items, by that part.
         JsonNode hits = hits(requests.get(1));
         assertThat(hits).isNotEmpty();
         int ranges = 0;
@@ -173,8 +175,9 @@ class ChatFlowDbTest {
             String id = h.get("chunkId").asText(), citation = h.get("citation").asText();
             List<String> numbers = mn.police.assistant.retrieval.Chunk.numbersIn(h.get("text").asText());
             if (!id.contains(":p") || !citation.contains("дахь хэсэг") || numbers.size() < 2) continue;
-            assertThat(citation).as(id).endsWith(id.substring(id.lastIndexOf(":p") + 2) + "–"
-                    + numbers.get(numbers.size() - 1) + " дахь хэсэг");
+            String first = numbers.get(0), last = numbers.get(numbers.size() - 1);
+            assertThat(citation).as(id).endsWith(
+                    (last.startsWith(first + ".") ? first : first + "–" + last) + " дахь хэсэг");
             ranges++;
         }
         assertThat(ranges).as("hits holding several parts").isPositive();

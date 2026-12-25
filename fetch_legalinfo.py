@@ -53,7 +53,22 @@ LAWS = {
     "irgenii_heregt": ("/mn/detail?lawId=302",    "Иргэний хэрэг шүүхэд хянан шийдвэрлэх тухай"),
 }
 
-INLINE_TAGS = ["span", "a", "b", "strong", "i", "em", "u", "font", "small", "mark", "s", "strike"]
+INLINE_TAGS = ["span", "a", "b", "strong", "i", "em", "u", "font", "small", "mark"]
+
+# Laws whose long articles are cut one хэсэг per chunk (split_long_article):
+# in Зөрчлийн тухай хууль each part is an offence of its own.
+ONE_PART_PER_CHUNK = {"zorchil"}
+
+# legalinfo keeps repealed text on the consolidated page, struck through, next
+# to the note that repealed it ("/Энэ зүйлийг 2015 оны 12 дугаар сарын 04-ний
+# өдрийн хуулиар хүчингүй болсонд тооцсон/"), and strikes a word an amendment
+# took out of a sentence that stays. Until 2026-12-25 <s> and <strike> were
+# unwrapped as formatting, so all of it was loaded as law in force: articles
+# 26–54 of Замын хөдөлгөөний аюулгүй байдлын тухай хууль, the fines in
+# minimum monthly wages that Зөрчлийн тухай хууль replaced, came first for
+# drunk driving, above Зөрчлийн тухай хууль 14.7.
+STRUCK_TAGS = ["s", "strike", "del"]
+LINE_THROUGH = re.compile(r"text-decoration\s*:[^;\"]*line-through", re.IGNORECASE)
 
 AMENDMENT_TITLE = re.compile(r"НЭМЭЛТ,?\s*ӨӨРЧЛӨЛТ\s+ОРУУЛАХ", re.IGNORECASE)
 
@@ -124,6 +139,10 @@ def extract_body(html: str):
     # superscript into the number and merge the adjacent text nodes.
     for sup in soup.find_all("sup"):
         sup.replace_with(sup.get_text(strip=True).translate(SUPERSCRIPT))
+    # Struck through is repealed: gone, before the formatting is unwrapped.
+    for tag in soup.find_all(STRUCK_TAGS) + soup.find_all(style=LINE_THROUGH):
+        if not tag.decomposed:
+            tag.decompose()
     # Inline formatting must not break a line either: get_text("\n") puts a
     # newline between every text node, so an amendment highlighted in a
     # <span> split "эцэг, эх" into "эцэг\n, эх".
@@ -151,11 +170,32 @@ def extract_body(html: str):
     return title, body
 
 
+def self_test():
+    """Struck-through text is dropped, its note and the text in force stay."""
+    html = ("<html><body><div><p>1 дүгээр зүйл.Зорилт</p><p>1.1.Энэ хуулийн зорилт.</p>"
+            "<p><s>2 дугаар зүйл.Хуучин зүйл</s></p>"
+            "<p><s>2.1.Нэг сарын хөдөлмөрийн хөлсний доод хэмжээгээр торгоно.</s></p>"
+            "<p>/Энэ зүйлийг 2015 оны 12 дугаар сарын 04-ний өдрийн хуулиар хүчингүй болсонд тооцсон/</p>"
+            "<p>3.1.Суурин газрын гадна <strike>цагт 70 км,</strike> цагт 80 км хурдтай явна.</p>"
+            "<p><span style='font-family:Arial; text-decoration: line-through'>хуучин</span>"
+            "<span>шинэ үг</span></p></div></body></html>")
+    _, body = extract_body(html)
+    for gone in ("Хуучин зүйл", "хөдөлмөрийн", "70 км", "хуучин"):
+        assert gone not in body, (gone, body)
+    for kept in ("1.1.Энэ хуулийн зорилт.", "цагт 80 км", "шинэ үг", "хүчингүй болсонд тооцсон"):
+        assert kept in body, (kept, body)
+    print("fetch self-test passed")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="corpus.jsonl")
     ap.add_argument("--only", nargs="*", help="subset of law keys")
+    ap.add_argument("--self-test", action="store_true", help="check extract_body and exit")
     args = ap.parse_args()
+    if args.self_test:
+        self_test()
+        return
 
     keys = args.only or list(LAWS)
     total = 0
@@ -189,7 +229,7 @@ def main():
             for rec in split_document(body, key):
                 rec["law_name"] = name
                 rec["source_url"] = url
-                for c in split_long_article(rec):
+                for c in split_long_article(rec, one_part_each=key in ONE_PART_PER_CHUNK):
                     f.write(json.dumps(c, ensure_ascii=False) + "\n")
                     n += 1
             print(f"  -> {n} chunks")
