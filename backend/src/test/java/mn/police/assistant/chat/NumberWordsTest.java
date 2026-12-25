@@ -29,34 +29,34 @@ class NumberWordsTest {
     @Test
     void readsAFigureOnlyDirectlyBeforeItsUnit() {
         assertThat(NumberWords.figures("хүнийг хорин нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно"))
-                .containsExactly(new Figure(Kind.UNITS, 20, "хорин нэгжтэй"));
+                .containsExactly(new Figure(Kind.UNITS, 20, "хорин нэгжтэй", null));
         assertThat(NumberWords.figures("Дөрвөн зуун мянган төгрөг төлнө."))
-                .containsExactly(new Figure(Kind.MONEY, 400_000, "дөрвөн зуун мянган төгрөг"));
+                .containsExactly(new Figure(Kind.MONEY, 400_000, "дөрвөн зуун мянган төгрөг", null));
         // A full stop between them: the number belongs to the sentence before.
         assertThat(NumberWords.figures("Зорчигч хоёр. Хоног өнгөрсөн.")).isEmpty();
         assertThat(NumberWords.figures("нэг талаас, хоёр жолооч, гурван нэгжлэг, таван сарлаг")).isEmpty();
     }
 
     @Test
-    void readsDurationsWithWorkingDaysWeeksAndRanges() {
+    void readsDurationsWithTheirUnitsWorkingDaysWeeksAndRanges() {
         assertThat(NumberWords.figures("ажлын таван өдрийн дотор"))
-                .containsExactly(new Figure(Kind.DURATION, 5, "таван өдрийн"));
+                .containsExactly(new Figure(Kind.DURATION, 5, "таван өдрийн", "day"));
         assertThat(NumberWords.figures("таван ажлын өдөр"))
-                .containsExactly(new Figure(Kind.DURATION, 5, "таван ажлын өдөр"));
+                .containsExactly(new Figure(Kind.DURATION, 5, "таван ажлын өдөр", "day"));
         assertThat(NumberWords.figures("нэг жилийн хугацаагаар"))
-                .containsExactly(new Figure(Kind.DURATION, 1, "нэг жилийн"));
+                .containsExactly(new Figure(Kind.DURATION, 1, "нэг жилийн", "year"));
         assertThat(NumberWords.figures("зургаан сараас хоёр жил хүртэл"))
-                .containsExactly(new Figure(Kind.DURATION, 6, "зургаан сараас"),
-                        new Figure(Kind.DURATION, 2, "хоёр жил"));
+                .containsExactly(new Figure(Kind.DURATION, 6, "зургаан сараас", "month"),
+                        new Figure(Kind.DURATION, 2, "хоёр жил", "year"));
         assertThat(NumberWords.figures("долоогоос гуч хоногийн хугацаагаар"))
-                .containsExactly(new Figure(Kind.DURATION, 30, "гуч хоногийн"),
-                        new Figure(Kind.DURATION, 7, "долоогоос гуч хоногийн"));
+                .containsExactly(new Figure(Kind.DURATION, 30, "гуч хоногийн", "day"),
+                        new Figure(Kind.DURATION, 7, "долоогоос гуч хоногийн", "day"));
         assertThat(NumberWords.figures("долоо хоногийн дотор"))
-                .containsExactly(new Figure(Kind.DURATION, 7, "долоо хоногийн"));
+                .containsExactly(new Figure(Kind.DURATION, 7, "долоо хоногийн", "day"));
         assertThat(NumberWords.figures("хоёр долоо хоног"))
-                .containsExactly(new Figure(Kind.DURATION, 2, "хоёр долоо хоног"));
+                .containsExactly(new Figure(Kind.DURATION, 2, "хоёр долоо хоног", "week"));
         assertThat(NumberWords.figures("арван долоо хоног"))
-                .containsExactly(new Figure(Kind.DURATION, 17, "арван долоо хоног"));
+                .containsExactly(new Figure(Kind.DURATION, 17, "арван долоо хоног", "day"));
     }
 
     @Test

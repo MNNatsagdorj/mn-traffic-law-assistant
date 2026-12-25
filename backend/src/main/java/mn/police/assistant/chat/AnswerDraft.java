@@ -21,7 +21,9 @@ import java.util.regex.Pattern;
  * (AnswerValidator.Figures, ScriptGuard). When one fails, nothing more is
  * shown: the answer it is part of will be refused, and the page then shows
  * the refusal in place of the draft. An amount shown and then withdrawn has
- * still been read.
+ * still been read. What the validator repairs is shown repaired: a count of
+ * days as the tools count it ("ажлын 5 өдөр"), and no option's cost that
+ * names an amount.
  */
 public final class AnswerDraft {
 
@@ -167,7 +169,7 @@ public final class AnswerDraft {
         if (node == null || !node.isTextual()) return null;
         String text = node.asText();
         if (pointer.equals(open)) text = withoutTrailingFigure(toLastWord(text));
-        text = text.strip();
+        text = figures.withDayBasis(text.strip());
         if (text.isEmpty()) return null;
         String problem = figures.problem(text);
         if (problem == null && cost) problem = figures.costProblem(text);
@@ -176,6 +178,8 @@ public final class AnswerDraft {
             held = true;
             return null;
         }
+        // Not shown, and not held: the answer is served without it (AnswerValidator.withoutAmountsInCosts).
+        if (cost && AnswerValidator.namesAnAmount(text)) return null;
         return text;
     }
 

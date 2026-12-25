@@ -26,8 +26,12 @@ final class NumberWords {
 
     enum Kind { UNITS, MONEY, DURATION }
 
-    /** What is counted, how many, and the words it was read from. */
-    record Figure(Kind kind, long value, String words) {}
+    /**
+     * What is counted, how many, the words it was read from, and of a
+     * duration its unit: "day", "week", "month" or "year" (null for an
+     * amount), as getDeadlines writes them.
+     */
+    record Figure(Kind kind, long value, String words, String unit) {}
 
     private static final Map<String, Integer> SMALL = new HashMap<>();
     private static final Set<String> HUNDRED = Set.of("зуу", "зуун");
@@ -94,19 +98,21 @@ final class NumberWords {
             if (kind == Kind.DURATION && start > 0 && words.get(start - 1).text().equals("оны")) continue;
 
             List<String> run = texts(words, start, end);
+            String counted = kind == Kind.DURATION ? durationUnit(words.get(i).text()) : null;
             // "хоёр долоо хоног" is two weeks; "арван долоо хоног" is seventeen days.
             if (kind == Kind.DURATION && words.get(i).text().startsWith("хоног") && run.size() > 1
                     && run.get(run.size() - 1).equals("долоо") && !takesAOne(run.get(run.size() - 2))) {
                 run = run.subList(0, run.size() - 1);
+                counted = "week";
             }
-            out.add(new Figure(kind, value(run), phrase(words, start, i)));
+            out.add(new Figure(kind, value(run), phrase(words, start, i), counted));
 
             // "долоогоос гуч хоног": the lower end is a figure too.
             if (joined(words, start) && FROM.containsKey(words.get(start - 1).text())) {
                 int from = runStart(words, start - 1);
                 List<String> lower = new ArrayList<>(texts(words, from, start - 1));
                 lower.add(FROM.get(words.get(start - 1).text()));
-                out.add(new Figure(kind, value(lower), phrase(words, from, i)));
+                out.add(new Figure(kind, value(lower), phrase(words, from, i), counted));
             }
         }
         return out;
@@ -141,6 +147,14 @@ final class NumberWords {
             return Kind.DURATION;
         }
         return null;
+    }
+
+    /** What a word of time counts, its case ending aside: "өдрийн" days, "сараас" months. */
+    static String durationUnit(String w) {
+        String lower = w.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("жил")) return "year";
+        if (lower.startsWith("сар")) return "month";
+        return "day";
     }
 
     /** True for a word a following "долоо" adds to: "арван долоо" is 17, "зуун долоо" 107. */

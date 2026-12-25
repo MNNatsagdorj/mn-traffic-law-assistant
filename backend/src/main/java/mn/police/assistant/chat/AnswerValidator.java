@@ -61,6 +61,20 @@ import java.util.stream.Stream;
  * option then links none. The deadlines shown are the service's, so a link
  * that is dropped shows nothing in their place.
  *
+ * <p>Three more repairs of what the figure checks let through, each seen on
+ * Ollama in one answer about drunk driving (README item 43):
+ *
+ * <ul>
+ *   <li>A provision cited twice, same chunk and part, is shown once.</li>
+ *   <li>A count of days the tools return only as working days, or only as
+ *       calendar days, is said so ({@link Figures#withDayBasis}). A duration
+ *       must also be of the unit the tool returned: "5 сар" is not the five
+ *       days to appeal.</li>
+ *   <li>An option's cost that names an amount is dropped
+ *       ({@link #withoutAmountsInCosts}): the amount is the fine, which the
+ *       service shows, written as what the option costs.</li>
+ * </ul>
+ *
  * <p>The penalty and the deadlines are not the model's at all: they are
  * chosen from what calculatePenalty and getDeadlines returned
  * ({@link #penaltyFor}, {@link #deadlinesFor}), and whatever the model wrote
@@ -90,12 +104,18 @@ public final class AnswerValidator {
             "(?<![\\d.,])(\\d{1,3}(?:[ .,'\u00a0]\\d{3})+|\\d{4,})(?!\\d)");
 
     // "5 ажлын өдөр", "ажлын 5 өдрийн дотор", "15 хоног", "7–30 хоног",
-    // "1 жил", "2 долоо хоног".
+    // "1 жил", "2 долоо хоног", with the case ending of the unit ("rest").
     // Not after "оны" ("2026 оны 11 сарын 1" is a date, not a duration).
     private static final Pattern DURATION = Pattern.compile(
-            "(?<!оны\\s)(?<![\\d.])(\\d+)(?:\\s*[-–—]\\s*(\\d+))?\\s*(?:ажлын\\s+)?"
-                    + "(долоо\\s+хоног|хоног|өдөр|өдр|сар|жил)",
+            "(?<!оны\\s)(?<![\\d.])(?:(?<pre>ажлын)\\s+)?(?<from>\\d+)(?:\\s*[-–—]\\s*(?<to>\\d+))?\\s*"
+                    + "(?:(?<mid>ажлын)\\s+)?(?<unit>долоо\\s+хоног|хоног|өдөр|өдр|сар|жил)(?<rest>\\p{L}*)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /** What the unit of a {@link #DURATION} counts, as getDeadlines writes it. */
+    private static String unitOf(Matcher duration) {
+        String unit = duration.group("unit").toLowerCase(java.util.Locale.ROOT);
+        return unit.startsWith("долоо") ? "week" : NumberWords.durationUnit(unit);
+    }
 
     /**
      * The tools' names, as the rules in the system prompt write them. No
@@ -133,7 +153,7 @@ public final class AnswerValidator {
                 return Result.fail("citation to a chunk no tool returned: "
                         + (c == null ? null : c.chunkId()));
             }
-            citations.add(asRecorded(c, ledger));
+            once(citations, asRecorded(c, ledger));
         }
         List<Option> options = new ArrayList<>();
         for (Option given : nullSafe(a.options())) {
@@ -156,15 +176,82 @@ public final class AnswerValidator {
 
         // Reviewed is for an answer an official approved (FaqService): a model
         // that writes one has not been reviewed by anyone.
-        AnswerContract served = a.withSanctions(penaltyFor(citations, ledger), deadlinesFor(options, citations, ledger))
+        Figures figures = Figures.of(ledger);
+        AnswerContract served = withDayBasis(a.withSanctions(penaltyFor(citations, ledger), deadlinesFor(options, citations, ledger))
                 .withCitations(List.copyOf(citations))
                 .withOptions(a.options() == null ? null : List.copyOf(options))
-                .withReviewed(null);
+                .withReviewed(null), figures);
         if (saysNothing(served)) return Result.fail("the answer only restates the question");
 
         String prose = proseProblem(served, ledger);
         if (prose != null) return Result.fail(prose);
-        return new Result(served, null);
+        return new Result(withoutAmountsInCosts(served), null);
+    }
+
+    /**
+     * Adds a citation unless one of the same chunk and part is there: the
+     * page would show the same provision twice. On Ollama the 4B cited 14.7
+     * part 5 twice in one answer (README item 43). The first is kept, with
+     * the later one's "why relevant" when it had none.
+     */
+    private static void once(List<Citation> citations, Citation c) {
+        for (int i = 0; i < citations.size(); i++) {
+            Citation kept = citations.get(i);
+            if (kept.chunkId().equals(c.chunkId()) && Objects.equals(kept.part(), c.part())) {
+                if (kept.whyRelevant() == null && c.whyRelevant() != null) {
+                    citations.set(i, new Citation(kept.chunkId(), kept.lawId(), kept.article(), kept.part(),
+                            kept.quote(), c.whyRelevant()));
+                }
+                return;
+            }
+        }
+        citations.add(c);
+    }
+
+    /**
+     * The answer with each count of days in its prose said as the tools say
+     * it ({@link Figures#withDayBasis}): the 4B wrote "5 хоног" for an appeal
+     * window of five working days, which a number check lets through (README,
+     * "Not fixed yet"), while the deadline shown under it said working days.
+     */
+    static AnswerContract withDayBasis(AnswerContract a, Figures f) {
+        List<String> steps = a.immediateSteps() == null ? null
+                : a.immediateSteps().stream().map(f::withDayBasis).toList();
+        List<Option> options = a.options() == null ? null : a.options().stream()
+                .map(o -> new Option(f.withDayBasis(o.labelMn()), f.withDayBasis(o.descriptionMn()),
+                        f.withDayBasis(o.costMn()), o.deadlineId(), o.citationChunkIds()))
+                .toList();
+        List<Citation> citations = a.citations() == null ? null : a.citations().stream()
+                .map(c -> new Citation(c.chunkId(), c.lawId(), c.article(), c.part(), c.quote(),
+                        f.withDayBasis(c.whyRelevant())))
+                .toList();
+        return new AnswerContract(f.withDayBasis(a.situationSummary()), steps, options, a.penalty(), a.deadlines(),
+                citations, a.confidence(), f.withDayBasis(a.escalation()), a.disclaimer(), a.reviewed());
+    }
+
+    /**
+     * The answer with no amount in an option's cost. No tool says what an
+     * option costs: the only amounts the tools return are the fines, and the
+     * service shows those under the answer (penaltyFor). Written as an
+     * option's cost, the fine passes the figure check and says what the law
+     * does not: on Ollama the 4B wrote that an appeal costs "400,000
+     * төгрөг", the fine (README item 43). An amount no tool returned is
+     * refused before this (proseFigures), as anywhere else in the prose.
+     */
+    static AnswerContract withoutAmountsInCosts(AnswerContract a) {
+        if (a.options() == null || a.options().stream().noneMatch(o -> namesAnAmount(o.costMn()))) return a;
+        return a.withOptions(a.options().stream()
+                .map(o -> namesAnAmount(o.costMn())
+                        ? new Option(o.labelMn(), o.descriptionMn(), null, o.deadlineId(), o.citationChunkIds())
+                        : o)
+                .toList());
+    }
+
+    /** True when {@code text} names an amount: of money or of fine units, in digits or in words, or a large number. */
+    static boolean namesAnAmount(String text) {
+        if (text == null) return false;
+        return MONEY.matcher(text).find() || LARGE_NUMBER.matcher(text).find()
+                || NumberWords.figures(text).stream().anyMatch(f -> f.kind() != NumberWords.Kind.DURATION);
     }
 
     /**
@@ -488,7 +575,14 @@ public final class AnswerValidator {
     static final class Figures {
         private final Set<BigDecimal> units = new HashSet<>();
         private final Set<BigDecimal> money = new HashSet<>();
-        private final Set<BigDecimal> durations = new HashSet<>();
+        private final Set<Span> durations = new HashSet<>();
+
+        /**
+         * A duration a tool returned: how many, of what ("day", "week",
+         * "month", "year"), and of days whether they are working days. Twelve
+         * months are a year and seven days a week, so a text may say either.
+         */
+        private record Span(long value, String unit, boolean working) {}
 
         static Figures of(ToolLedger ledger) {
             Figures f = new Figures();
@@ -499,15 +593,102 @@ public final class AnswerValidator {
                 addInt(f.units, p.unitsMax());
                 addLong(f.money, p.mntMin());
                 addLong(f.money, p.mntMax());
-                addInt(f.durations, p.detentionDaysMin());
-                addInt(f.durations, p.detentionDaysMax());
-                for (Integer months : new Integer[]{p.licenceMonthsMin(), p.licenceMonthsMax()}) {
-                    addInt(f.durations, months);
-                    if (months != null && months % 12 == 0) addInt(f.durations, months / 12);
-                }
+                f.span(p.detentionDaysMin(), "day", false);
+                f.span(p.detentionDaysMax(), "day", false);
+                f.span(p.licenceMonthsMin(), "month", false);
+                f.span(p.licenceMonthsMax(), "month", false);
             }
-            for (Deadline d : ledger.deadlines()) addInt(f.durations, d.value());
+            for (Deadline d : ledger.deadlines()) f.span(d.value(), d.unit(), "working".equals(d.dayBasis()));
             return f;
+        }
+
+        private void span(Integer value, String unit, boolean working) {
+            if (value == null || unit == null) return;
+            long v = value;
+            boolean days = unit.equals("day");
+            durations.add(new Span(v, unit, days && working));
+            switch (unit) {
+                case "day" -> { if (!working && v % 7 == 0) durations.add(new Span(v / 7, "week", false)); }
+                case "week" -> durations.add(new Span(v * 7, "day", false));
+                case "month" -> { if (v % 12 == 0) durations.add(new Span(v / 12, "year", false)); }
+                case "year" -> durations.add(new Span(v * 12, "month", false));
+                default -> { }
+            }
+        }
+
+        /** True when a tool returned {@code digits} of {@code unit}, of working days or not. */
+        private boolean returned(String digits, String unit) {
+            long v;
+            try {
+                v = Long.parseLong(digits);
+            } catch (NumberFormatException e) {
+                return false;
+            }
+            return returned(v, unit);
+        }
+
+        private boolean returned(long v, String unit) {
+            return durations.contains(new Span(v, unit, false)) || durations.contains(new Span(v, unit, true));
+        }
+
+        /**
+         * Whether the tools count each of these numbers of days as working
+         * days: true when every one is returned only as working days, false
+         * when only as calendar days, null when a number is returned as both,
+         * or not at all (which {@link #problem} refuses).
+         */
+        private Boolean workingDays(String... digits) {
+            Boolean basis = null;
+            for (String n : digits) {
+                if (n == null) continue;
+                long v;
+                try {
+                    v = Long.parseLong(n);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+                boolean working = durations.contains(new Span(v, "day", true));
+                boolean calendar = durations.contains(new Span(v, "day", false));
+                if (working == calendar) return null;
+                if (basis != null && basis != working) return null;
+                basis = working;
+            }
+            return basis;
+        }
+
+        /**
+         * {@code text} with each count of days in digits said as the tools
+         * count it, when they return that number only as working days or only
+         * as calendar days: "5 хоногийн дотор" becomes "ажлын 5 өдрийн дотор"
+         * for an appeal window of five working days, and "ажлын 15 өдөр" "15
+         * өдөр" for 15 calendar days to pay a fine. Five working days and five
+         * days are different dates. A number returned as both, or not at all,
+         * is left as written. A count written out in words is checked by its
+         * number and unit only ({@link #problem}): the 4B writes digits, and
+         * where it copies the law's words it copies "ажлын" with them.
+         */
+        String withDayBasis(String text) {
+            if (text == null) return null;
+            Matcher d = DURATION.matcher(text);
+            StringBuilder out = null;
+            int last = 0;
+            while (d.find()) {
+                if (!unitOf(d).equals("day")) continue;
+                boolean written = d.group("pre") != null || d.group("mid") != null;
+                Boolean working = workingDays(d.group("from"), d.group("to"));
+                if (working == null || working == written) continue;
+                if (out == null) out = new StringBuilder();
+                out.append(text, last, d.start());
+                String count = text.substring(d.start("from"), d.end(d.group("to") != null ? "to" : "from"));
+                if (working) {
+                    out.append(sentenceStarts(text, d.start()) ? "Ажлын " : "ажлын ")
+                            .append(count).append(' ').append(asWorkingDays(d.group("unit"), d.group("rest")));
+                } else {
+                    out.append(count).append(' ').append(d.group("unit")).append(d.group("rest"));
+                }
+                last = d.end();
+            }
+            return out == null ? text : out.append(text, last, text.length()).toString();
         }
 
         /** Null when every amount and duration in {@code text} is one the tools returned; else which is not. */
@@ -521,10 +702,11 @@ public final class AnswerValidator {
                     return "figure in text not returned by calculatePenalty: " + m.group();
                 }
             }
+            // Of the unit the text says: "5 сар" is not the five days to appeal.
             Matcher d = DURATION.matcher(text);
             while (d.find()) {
-                for (int g = 1; g <= 2; g++) {
-                    if (d.group(g) != null && !durations.contains(new BigDecimal(d.group(g)))) {
+                for (String g : new String[]{"from", "to"}) {
+                    if (d.group(g) != null && !returned(d.group(g), unitOf(d))) {
                         return "duration in text not returned by a tool: " + d.group();
                     }
                 }
@@ -539,7 +721,7 @@ public final class AnswerValidator {
                         }
                     }
                     case DURATION -> {
-                        if (!durations.contains(v)) {
+                        if (!returned(f.value(), f.unit())) {
                             return "duration in text not returned by a tool: " + f.words();
                         }
                     }
@@ -565,6 +747,28 @@ public final class AnswerValidator {
             }
             return null;
         }
+    }
+
+    /** "хоног" with a case ending, as "өдөр" with the same: the law counts working days in "өдөр". */
+    private static final java.util.Map<String, String> AS_WORKING_DAYS = java.util.Map.of(
+            "", "өдөр", "ийн", "өдрийн", "т", "өдөрт", "ийг", "өдрийг", "оос", "өдрөөс",
+            "оор", "өдрөөр", "той", "өдөртэй", "оо", "өдрөө", "ийнхээ", "өдрийнхөө");
+
+    /**
+     * The word for days after "ажлын": "өдөр" as it was written, "хоног" as
+     * "өдөр" with its case ending ("хоногийн" "өдрийн"); "ажлын хоног" is not
+     * how the law says it. An ending not known here leaves "хоног" as it is.
+     */
+    private static String asWorkingDays(String unit, String rest) {
+        if (!unit.toLowerCase(java.util.Locale.ROOT).startsWith("хоног")) return unit + rest;
+        String asDays = AS_WORKING_DAYS.get(rest.toLowerCase(java.util.Locale.ROOT));
+        return asDays != null ? asDays : unit + rest;
+    }
+
+    /** True when {@code at} opens {@code text} or a sentence of it. */
+    private static boolean sentenceStarts(String text, int at) {
+        String before = text.substring(0, at).stripTrailing();
+        return before.isEmpty() || ".!?".indexOf(before.charAt(before.length() - 1)) >= 0;
     }
 
     private static List<String> proseFields(AnswerContract a) {

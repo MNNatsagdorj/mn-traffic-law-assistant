@@ -42,8 +42,11 @@ class AnswerValidatorTest {
     }
 
     static Option appealOption(String cost) {
-        return new Option("Гомдол гаргах", "Шийтгэлийг эсэргүүцэж болно.", cost, 41L,
-                List.of("zorchil_shalgan:1.12"));
+        return costing("Гомдол гаргах", cost);
+    }
+
+    static Option costing(String label, String cost) {
+        return new Option(label, "Шийтгэлийг эсэргүүцэж болно.", cost, 41L, List.of("zorchil_shalgan:1.12"));
     }
 
     @Test
@@ -214,6 +217,93 @@ class AnswerValidatorTest {
                 List.of(appealOption("Гомдол гаргахад 50 000 төгрөгийн хураамжтай")),
                 List.of(cite("zorchil:14.7:p1")), "…"), ledger);
         assertThat(r.reason()).contains("50 000");
+    }
+
+    @Test
+    void anAmountInAnOptionsCostIsDroppedThoughAToolReturnedIt() {
+        // On Ollama (README item 43): an appeal that costs the fine.
+        var r = AnswerValidator.validate(answer(null, List.of(),
+                List.of(costing("Гомдол гаргах", "400,000 төгрөг"), costing("Торгууль төлөх", "Торгууль 400 нэгж"),
+                        costing("Төлөх", "дөрвөн зуун мянган төгрөг"), costing("Шүүхэд хандах", "Зардалгүй"),
+                        costing("Хугацаа", "Ажлын 5 өдрийн дотор")),
+                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+
+        assertThat(r.reason()).isNull();
+        // The options stay, without the amount; a cost of time or of none is kept.
+        assertThat(r.answer().options()).extracting(Option::costMn)
+                .containsExactly(null, null, null, "Зардалгүй", "Ажлын 5 өдрийн дотор");
+        assertThat(r.answer().options().get(0).labelMn()).isEqualTo("Гомдол гаргах");
+        // The fine is shown where the service puts it.
+        assertThat(r.answer().penalty()).isEqualTo(DRUNK);
+    }
+
+    @Test
+    void aProvisionCitedTwiceIsShownOnce() {
+        // On Ollama (README item 43): 14.7 part 5 twice in one answer.
+        Citation noReason = new Citation("zorchil:14.7:p1", "zorchil", "14.7", null, "…", null);
+        Citation again = new Citation("zorchil:14.7:p1", "zorchil", "14.7", null, "…", "Согтуугаар жолоодсон.");
+        var r = AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(noReason, cite("zorchil:14.7:p7"), again), "…"), ledger);
+
+        assertThat(r.reason()).isNull();
+        assertThat(r.answer().citations()).extracting(Citation::chunkId)
+                .containsExactly("zorchil:14.7:p1", "zorchil:14.7:p7");
+        // The first is kept, with the reason the second gave.
+        assertThat(r.answer().citations().get(0).whyRelevant()).isEqualTo("Согтуугаар жолоодсон.");
+    }
+
+    @Test
+    void aCountOfDaysIsSaidAsTheToolsCountIt() {
+        // The appeal window is five working days; detention 7 to 30 calendar days.
+        var f = AnswerValidator.Figures.of(ledger);
+        assertThat(f.withDayBasis("Гомдлоо 5 хоногийн дотор гаргана.")).isEqualTo("Гомдлоо ажлын 5 өдрийн дотор гаргана.");
+        assertThat(f.withDayBasis("5 хоногийн дотор гаргана.")).isEqualTo("Ажлын 5 өдрийн дотор гаргана.");
+        assertThat(f.withDayBasis("Хугацаа: 5 хоног")).isEqualTo("Хугацаа: ажлын 5 өдөр");
+        assertThat(f.withDayBasis("Гомдлоо 5 өдрийн дотор")).isEqualTo("Гомдлоо ажлын 5 өдрийн дотор");
+        assertThat(f.withDayBasis("Шийдвэрээс хойш 5 хоногт")).isEqualTo("Шийдвэрээс хойш ажлын 5 өдөрт");
+        // Said so already, either way round; calendar days as calendar days.
+        assertThat(f.withDayBasis("ажлын 5 хоногийн дотор")).isEqualTo("ажлын 5 хоногийн дотор");
+        assertThat(f.withDayBasis("5 ажлын өдөр")).isEqualTo("5 ажлын өдөр");
+        assertThat(f.withDayBasis("7–30 хоног баривчилна")).isEqualTo("7–30 хоног баривчилна");
+        // Calendar days said as working days lose "ажлын".
+        assertThat(f.withDayBasis("ажлын 7 өдөр баривчилна")).isEqualTo("7 өдөр баривчилна");
+        assertThat(f.withDayBasis("7 ажлын өдөр баривчилна")).isEqualTo("7 өдөр баривчилна");
+        // Weeks, months and dates are not counts of days.
+        assertThat(f.withDayBasis("1 жил, 12 сар, 2026 оны 5 сарын")).isEqualTo("1 жил, 12 сар, 2026 оны 5 сарын");
+
+        // A number returned as both, or as neither, is left as written.
+        var both = new ToolLedger(null);
+        both.deadlines(List.of(APPEAL, deadline(51, "pay_fine", 5)));
+        assertThat(AnswerValidator.Figures.of(both).withDayBasis("5 хоног")).isEqualTo("5 хоног");
+        assertThat(f.withDayBasis("14 хоног")).isEqualTo("14 хоног");
+
+        // The answer is served so.
+        var r = AnswerValidator.validate(answer(null, List.of(), List.of(appealOption("5 хоног")),
+                List.of(cite("zorchil:14.7:p1")), "Гомдлоо 5 хоногийн дотор гаргана."), ledger);
+        assertThat(r.reason()).isNull();
+        assertThat(r.answer().situationSummary()).isEqualTo("Гомдлоо ажлын 5 өдрийн дотор гаргана.");
+        assertThat(r.answer().options().get(0).costMn()).isEqualTo("Ажлын 5 өдөр");
+    }
+
+    @Test
+    void aDurationOfAnotherUnitIsRefused() {
+        var months = AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "Гомдлоо 5 сарын дотор гаргана."), ledger);
+        assertThat(months.reason()).contains("5 сар");
+        var inWords = AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "Гомдлоо таван сарын дотор гаргана."), ledger);
+        assertThat(inWords.reason()).contains("таван сарын");
+        var weeks = AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "Гомдлоо 5 долоо хоногийн дотор гаргана."), ledger);
+        assertThat(weeks.reason()).contains("5 долоо хоног");
+
+        // A year is twelve months, and a week seven days.
+        var week = new ToolLedger(null);
+        week.sawChunks(List.of("zorchil:14.7:p1"));
+        week.deadlines(List.of(new Deadline(70L, "other", 1, "week", "calendar", null, null, "zorchil:14.7:p1")));
+        week.penalty("zorchil", "14.7", "5", DRUNK, 1000);
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null, List.of(cite("zorchil:14.7:p1")),
+                "1 долоо хоног буюу 7 хоногийн дотор; эрхийг 12 сар буюу 1 жилээр хасна."), week).reason()).isNull();
     }
 
     @Test

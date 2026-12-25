@@ -2141,6 +2141,48 @@ the penalty parser.
     - the whole suite: 223 tests; the citizen site 57, the admin site 27.
     Not tried on the running site: no reviewed answer is approved yet, and
     one needs a qa and an official account (the four-eyes rule).
+45. **The drunk-driving answer of item 43 had three errors the checks let
+    through.** It cited 14.7 part 5 twice; its option said an appeal costs
+    "400,000 төгрөг", the fine `calculatePenalty` returned; and the 4B
+    writes "5 хоног" for a window of five working days, which the duration
+    check, comparing numbers only, passed. Until a reviewed answer is
+    approved, most readers get the model's answer, so these are repaired
+    rather than refused (`AnswerValidator`):
+    - a provision cited twice, same chunk and part, is shown once, with a
+      "why relevant" if either had one;
+    - a count of days in digits that the tools return only as working days
+      is said so ("5 хоногийн дотор" becomes "ажлын 5 өдрийн дотор"), and
+      one they return only as calendar days loses "ажлын"; a number they
+      return as both, or not at all, is left as written, and the second is
+      refused as before;
+    - a duration must also be of the unit the tool returned: "5 сар" is no
+      longer the five days to appeal. Twelve months are a year and seven
+      days a week;
+    - an option's cost that names an amount is dropped, the option kept. No
+      tool says what an option costs: the only amounts they return are the
+      fines, which the service shows under the answer. An amount no tool
+      returned is still refused, as anywhere in the prose.
+
+    The draft shown while the model writes gets the same repairs, so
+    "5 хоног" is not read and then corrected, and a cost with an amount is
+    not shown and holds nothing back. The model's other words are checked
+    as before: a fine written as the cost of something in an option's
+    description still passes (item 33). A count of days written out in
+    words is checked by its number and unit only: the 4B writes digits, and
+    where it copies the law's words it copies "ажлын" with them.
+
+    Checked:
+    - `AnswerValidatorTest`: the costs of five options (the fine in digits,
+      in units and in words dropped; "Зардалгүй" and a window kept); a
+      provision cited twice; days said as the tools count them, in a
+      sentence, at its start ("Ажлын"), with a case ending ("хоногт"
+      "өдөрт"), and left alone when said so, when calendar days are, when
+      both or neither were returned; five months and five weeks refused, in
+      digits and in words, and a week and a year said either way passed;
+    - `AnswerDraftTest`: the draft shows "ажлын 5 өдрийн" and the option
+      without the fine as its cost, and is not held;
+    - `NumberWordsTest`: each duration's unit;
+    - the whole suite.
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -2161,9 +2203,7 @@ not compared: write the other wordings, and try them with Турших. No
 reviewed answer has been approved yet: the drunk-driving draft waits for a
 qa and an official account. On Ollama the 4B's answers are
 short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
-so the licence questions want a reviewed answer; it writes "5 хоног" for a
-window of five working days, which the duration check, comparing numbers,
-lets through (the deadline shown under it says working days). Handed the
+so the licence questions want a reviewed answer. Handed the
 fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
 units, and the answer was refused. A hit that shows several parts gets no
 fine looked up. Some wordings still miss Зөрчлийн тухай хууль

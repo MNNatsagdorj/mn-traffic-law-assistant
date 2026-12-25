@@ -113,6 +113,20 @@ class AnswerDraftTest {
     }
 
     @Test
+    void whatTheValidatorRepairsIsShownRepaired() {
+        // Five working days written as "5 хоног"; the fine written as an option's cost.
+        draft.append("{\"situationSummary\":\"Гомдлоо 5 хоногийн дотор гаргана.\","
+                + "\"options\":[{\"labelMn\":\"Гомдол гаргах\",\"costMn\":\"400,000 төгрөг\"},"
+                + "{\"labelMn\":\"Төлөх\",\"costMn\":\"Зардалгүй\"}]}");
+        AnswerDraft.Draft d = draft.next().orElseThrow();
+        assertThat(d.situationSummary()).isEqualTo("Гомдлоо ажлын 5 өдрийн дотор гаргана.");
+        assertThat(d.options()).containsExactly(new AnswerDraft.OptionDraft("Гомдол гаргах", null, null),
+                new AnswerDraft.OptionDraft("Төлөх", null, "Зардалгүй"));
+        // Not held: the answer is served without the cost.
+        assertThat(draft.held()).isFalse();
+    }
+
+    @Test
     void aReasoningBlockAndProseBeforeTheObjectAreNotTheAnswer() {
         draft.append("<think>\nТоргууль 999 төгрөг гэж бодож байна");
         assertThat(draft.next()).isEmpty();
