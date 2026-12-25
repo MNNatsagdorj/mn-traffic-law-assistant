@@ -95,12 +95,17 @@ public class FaqController {
      * One answer near a question: its wording nearest to it, how near, whether
      * their licence categories and numbers agree, and whether the chat would
      * serve it for that question (approved with the law unchanged since, near
-     * enough, the same categories and numbers, and the first such).
+     * enough, the same categories and numbers, and the first such), or offer
+     * its question for the reader to take (as served, but only near).
      */
-    public record Near(FaqView faq, String wording, double similarity, boolean codesAgree, boolean wouldServe) {}
+    public record Near(FaqView faq, String wording, double similarity, boolean codesAgree, boolean wouldServe,
+                       boolean wouldOffer) {}
 
-    /** The answers nearest to a question, and the similarity an answer needs to be served. */
-    public record MatchTest(String searchedAs, double minSimilarity, List<Near> nearest) {}
+    /**
+     * The answers nearest to a question, the similarity an answer needs to be
+     * served, and the one it needs for its question to be offered.
+     */
+    public record MatchTest(String searchedAs, double minSimilarity, double offerSimilarity, List<Near> nearest) {}
 
     // ------------------------------------------------------------ endpoints
 
@@ -220,7 +225,7 @@ public class FaqController {
         }
     }
 
-    /** Which answers a question would meet, and whether one would be served: to test a wording. */
+    /** Which answers a question would meet, and whether one would be served or offered: to test a wording. */
     @Operation(operationId = "faqMatch")
     @GetMapping("/match")
     @ApiResponse(responseCode = "503", description = "The embedding server does not answer",
@@ -238,9 +243,10 @@ public class FaqController {
         List<Near> out = new ArrayList<>();
         for (int i = 0; i < nearest.size(); i++) {
             FaqService.Weighed w = nearest.get(i);
-            out.add(new Near(views.get(i), w.match().wording(), w.match().similarity(), w.codesAgree(), w.wouldServe()));
+            out.add(new Near(views.get(i), w.match().wording(), w.match().similarity(), w.codesAgree(), w.wouldServe(),
+                    w.wouldOffer()));
         }
-        return new MatchTest(service.searchedAs(query), service.minSimilarity(), out);
+        return new MatchTest(service.searchedAs(query), service.minSimilarity(), service.offerSimilarity(), out);
     }
 
     // ---------------------------------------------------------------- helpers

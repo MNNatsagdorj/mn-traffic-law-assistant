@@ -8,8 +8,12 @@ Nothing here has been entered or approved.
 
 ## 1. Drunk driving: «Согтуугаар жолоодоод баригдвал ямар шийтгэл хүлээх вэ?»
 
-Status: **draft, do not approve yet.** As the desk matches questions today,
-a different question gets this answer (see "Matching" below).
+Status: **draft, ready for review.** It was held back because a different
+question got this answer as the desk matched questions at first; since
+2026-12-25 such a question is only offered this answer's question, and the
+citizen chooses (see "Matching" below). What is left is the review itself:
+check every statement against its provision, and the points under "To
+check before approving".
 
 ### What to enter
 
@@ -89,7 +93,8 @@ To check before approving:
   They are in the note to Эрүүгийн хууль 27.10, which defines them "for this
   article", and the corpus has none for Зөрчлийн тухай хууль.
 - Not covered: an accident with an injury or a death (a crime, Эрүүгийн хууль
-  27.10 parts 1–4), the vehicle held, a driver's employer.
+  27.10 parts 1–4), the vehicle held, a driver's employer, handing the wheel
+  to a person who drank (Зөрчлийн тухай хууль 14.7.4).
 
 ### Matching
 
@@ -111,8 +116,8 @@ itself. That is another provision (Зөрчлийн тухай хууль 14.7.4
 wheel to a person who drank, 100 units), and this answer would be wrong for
 it. Most real paraphrases fall at 0.78–0.87, where the other
 questions fall too (a crash while drunk 0.818–0.820, the vehicle held 0.848):
-no threshold separates them. Until the desk tells these apart, approving
-this answer serves it to a question it does not answer, and to few of those
+no threshold separates them. With that threshold, approving this answer
+would have served it to a question it does not answer, and to few of those
 it does.
 
 A reranker does not tell them apart either. bge-reranker-v2-m3 (the
@@ -131,4 +136,23 @@ that score highest, and in the third round «Жолооны үнэмлэхгүй
 ямар торгууль вэ?», no licence and sober, scores 1.000 too. The reranker
 weighs whether a text bears on the question, which these do, not whether
 this answer answers it. It took 2.6 s a question (median; 13.6 s the most)
-on the CPU, and 7 GB of memory.
+on the CPU, and 7 GB of memory. Nor does the local model asked to judge
+(README item 44): it called plain paraphrases different, and letting a
+drunk person drive the same.
+
+So since 2026-12-25 the chat serves this answer unasked only at 0.93 or
+more, above every other question measured, and from 0.75 offers its
+question first, above the answer being written («Хянагдсан хариулттай
+асуулт»): a citizen who asked the same takes this answer at once, one who
+did not reads the model's. On the same 22 fresh paraphrases and 27 other
+questions:
+
+| | Paraphrases | Other questions |
+|---|---|---|
+| Served unasked (0.93) | 1 | 0 |
+| Offered (0.75–0.93) | 19 | 14 |
+| Neither | 2 | 13 |
+
+An offered question a citizen takes is logged as `faq-taken:<id>`, with the
+question as they asked it: wordings to add once there are some. Try new
+wordings with Турших; it says which questions would be offered.

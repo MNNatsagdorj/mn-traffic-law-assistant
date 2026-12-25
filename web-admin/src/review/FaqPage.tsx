@@ -1,7 +1,8 @@
 // Answers to frequent questions (011_faq.sql, FaqController). A qa or official
 // account writes one; an official who did not write it approves it; the chat
 // then serves it, in place of the model's answer, to a question close enough
-// to its question or to one of its other wordings. An edit makes it a draft
+// to its question or to one of its other wordings, and offers its question to
+// one that is only near, for the citizen to choose. An edit makes it a draft
 // again, and an answer whose provisions changed since it was approved is not
 // served until it is approved again. The tester shows what a question would
 // meet, before a citizen asks it.
@@ -50,15 +51,20 @@ export const FAQ_EVENT: Record<string, string> = {
   deleted: 'Өгөгдлийн сангаас устгасан',
 };
 
-/** Why a near answer would not be served for the question tested; or that it would. */
-export function verdict(n: api.Near, min: number): string {
+/**
+ * Why a near answer would be neither served nor offered for the question
+ * tested; or which. Offered below {@code min}: the citizen is shown its
+ * question, and gets its answer by choosing it.
+ */
+export function verdict(n: api.Near, offerMin: number): string {
   const f = n.faq?.faq;
   if (n.wouldServe) return 'Энэ хариултыг өгнө';
+  if (n.wouldOffer) return 'Асуултыг нь иргэнд санал болгоно';
   if (!f || f.status !== 'approved') return 'Батлагдаагүй';
   if (!f.served) return 'Хуулийн заалт өөрчлөгдсөн';
   if (!n.codesAgree) return 'Ангилал эсвэл тоо таарахгүй';
-  if (n.similarity < min) return `Хангалттай ойр биш (${min.toFixed(2)}-оос бага)`;
-  return 'Илүү ойр хариулт өгнө';
+  if (n.similarity < offerMin) return `Хангалттай ойр биш (${offerMin.toFixed(2)}-оос бага)`;
+  return 'Илүү ойр хариулт сонгогдоно';
 }
 
 type Open =
@@ -277,6 +283,7 @@ function MatchTester() {
 
   const nearest = result?.test.nearest ?? [];
   const served = nearest.find(n => n.wouldServe);
+  const offered = nearest.find(n => n.wouldOffer);
   return (
     <section aria-label="Асуулт турших" className="bg-card border border-line rounded-card p-4 mb-4">
       <form onSubmit={e => void test(e)} className="flex gap-2">
@@ -291,7 +298,10 @@ function MatchTester() {
           <p className="m-0 font-semibold">
             {served
               ? `Загварын оронд «${served.faq?.faq?.question}» хариултыг шууд өгнө.`
-              : 'Түгээмэл хариулт өгөхгүй: энэ асуултад загвар хариулна.'}
+              : offered
+                ? `«${offered.faq?.faq?.question}» асуултыг иргэнд санал болгоно: сонговол түүний хариултыг өгч, `
+                  + 'сонгохгүй бол загвар хариулна.'
+                : 'Түгээмэл хариулт өгөхгүй: энэ асуултад загвар хариулна.'}
           </p>
           {result.test.searchedAs && result.test.searchedAs !== result.asked && (
             <p className="m-0 mt-1 text-muted">Хайсан хэлбэр: {result.test.searchedAs}</p>
@@ -305,8 +315,8 @@ function MatchTester() {
                   {n.wording && n.wording !== n.faq?.faq?.question && (
                     <span className="text-muted break-words">(тохирсон: {n.wording})</span>
                   )}
-                  <span className={n.wouldServe ? 'text-approve font-medium' : 'text-muted'}>
-                    — {verdict(n, result.test.minSimilarity)}
+                  <span className={n.wouldServe ? 'text-approve font-medium' : n.wouldOffer ? 'font-medium' : 'text-muted'}>
+                    — {verdict(n, result.test.offerSimilarity)}
                   </span>
                 </li>
               ))}

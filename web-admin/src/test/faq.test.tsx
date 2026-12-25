@@ -139,8 +139,18 @@ describe('frequent questions', () => {
     const match = await screen.findByTestId('match');
     expect(match).toHaveTextContent('Загварын оронд «Согтуу жолоодвол ямар шийтгэлтэй вэ?» хариултыг шууд өгнө.');
     expect(match).toHaveTextContent('Хайсан хэлбэр: Б angilal ymar mashin');
-    expect(match).toHaveTextContent('0.93');
+    expect(match).toHaveTextContent('0.95');
     expect(match).toHaveTextContent('Батлагдаагүй');
+
+    // Near, not near enough to serve unasked: the citizen is offered its question.
+    await user.clear(screen.getByLabelText('Туршиж үзэх асуулт'));
+    await user.type(screen.getByLabelText('Туршиж үзэх асуулт'), 'Ойр асуулт: согтуу байхад баригдвал юу болох вэ?');
+    await user.click(screen.getByRole('button', { name: 'Турших' }));
+    await waitFor(() => expect(screen.getByTestId('match')).toHaveTextContent(
+      '«Согтуу жолоодвол ямар шийтгэлтэй вэ?» асуултыг иргэнд санал болгоно: сонговол түүний хариултыг өгч, '
+      + 'сонгохгүй бол загвар хариулна.'));
+    expect(screen.getByTestId('match')).toHaveTextContent('0.85');
+    expect(screen.getByTestId('match')).toHaveTextContent('Асуултыг нь иргэнд санал болгоно');
 
     await user.clear(screen.getByLabelText('Туршиж үзэх асуулт'));
     await user.type(screen.getByLabelText('Туршиж үзэх асуулт'), 'C ангиллаар юу жолоодох вэ?');

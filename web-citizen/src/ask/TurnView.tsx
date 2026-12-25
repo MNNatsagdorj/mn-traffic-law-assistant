@@ -4,6 +4,7 @@ import { AnswerCard, grounded } from './AnswerCard';
 import { useAsk, type Turn } from './AskContext';
 import { DraftView } from './DraftView';
 import { FoundList } from './FoundList';
+import { OfferCard } from './OfferCard';
 
 /** Seconds since {@code since}, ticking while mounted. */
 function useElapsed(since: number): number {
@@ -20,7 +21,7 @@ const shown = new Set<number>();
 
 /** One question and, under it, its answer or what is known of it so far. */
 export function TurnView({ turn }: { turn: Turn }) {
-  const { retry, stop, busy } = useAsk();
+  const { retry, take, stop, busy } = useAsk();
   const top = useRef<HTMLDivElement>(null);
 
   // Motion marks what is new while the reader is here: the question just
@@ -61,6 +62,12 @@ export function TurnView({ turn }: { turn: Turn }) {
       {/* What a screen reader is told; the card itself is read on demand. */}
       <p role="status" className="sr-only">{heard}</p>
 
+      {/* First, above the answer it may stand in for, which grows under it. */}
+      {turn.offer && !turn.offerTaken && (
+        <OfferCard offer={turn.offer} writing={turn.status === 'pending'}
+                   disabled={busy && turn.status !== 'pending'} onTake={() => take(turn.id)} />
+      )}
+
       {/* Keyed by status, so each card that takes the slot is a new element and plays its entrance. */}
       <div key={turn.status} className={turn.status !== statusAtMount ? 'enter' : undefined}>
         {turn.status === 'pending' && <Working turn={turn} onStop={stop} />}
@@ -72,7 +79,7 @@ export function TurnView({ turn }: { turn: Turn }) {
             </span>
             <div className="min-w-0 space-y-2.5">
               <p role="alert" className="text-[16px] leading-[1.55]">{turn.error.message}</p>
-              {turn.error.kind !== 'rejected' && (
+              {turn.error.kind !== 'rejected' && turn.error.kind !== 'gone' && (
                 <button
                   type="button"
                   onClick={() => retry(turn.id)}
@@ -87,7 +94,11 @@ export function TurnView({ turn }: { turn: Turn }) {
         )}
         {turn.status === 'stopped' && (
           <div className="bg-card border border-line rounded-card px-4 py-3 flex items-center justify-between gap-3">
-            <p className="text-[15px] text-muted">Хариулт хүлээхийг зогсоолоо.</p>
+            <p className="text-[15px] text-muted">
+              {turn.offerTaken
+                ? 'Хянагдсан хариултыг сонгосон тул энэ хариултыг зогсоолоо.'
+                : 'Хариулт хүлээхийг зогсоолоо.'}
+            </p>
             <button
               type="button"
               onClick={() => retry(turn.id)}

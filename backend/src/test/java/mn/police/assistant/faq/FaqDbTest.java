@@ -71,7 +71,7 @@ class FaqDbTest {
     final FaqRepository faqs = new FaqRepository(jdbc);
     final ChunkRepository chunks = new ChunkRepository(jdbc);
     final FaqService service = new FaqService(faqs, chunks, embeddings, new LatinMongolian(chunks),
-            new LawTools(null, null, false, false), 0.88);
+            new LawTools(null, null, false, false), 0.93, 0.75);
     final FaqController desk = new FaqController(faqs, service, chunks, new HybridRetriever(chunks, embeddings));
 
     static final Authentication QA = auth("t_fqa", "QA");
@@ -304,11 +304,13 @@ class FaqDbTest {
         // The same vector, another category: the embedding cannot tell them apart.
         String cLicence = "C ангиллын үнэмлэхээр ямар машин жолоодож болох вэ?";
         vectors.put(cLicence, toward(1, 1.0));
-        assertThat(service.answer(cLicence)).isEmpty();
+        assertThat(service.consult(cLicence)).as("neither served nor offered").isEmpty();
         FaqController.Near near = desk.match(cLicence).nearest().get(0);
         assertThat(near.similarity()).isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-6));
         assertThat(near.codesAgree()).isFalse();
         assertThat(near.wouldServe()).isFalse();
+        assertThat(near.wouldOffer()).isFalse();
+        assertThat(service.taken(cLicence, v.faq().id())).as("nor taken").isEmpty();
 
         // B typed in Latin letters is the law's “B”, as Б is.
         String latinB = "B ангиллын үнэмлэхээр ямар машин жолоодож болох вэ?";
@@ -317,18 +319,39 @@ class FaqDbTest {
 
         // Near the other wording, not the question.
         String byWording = "Б ангиллын үнэмлэхтэй хүн юу барьж болох вэ?";
-        vectors.put(byWording, toward(3, 0.9));
+        vectors.put(byWording, toward(3, 0.95));
         assertThat(service.answer(byWording)).isPresent();
         near = desk.match(byWording).nearest().get(0);
         assertThat(near.wording()).isEqualTo(other);
-        assertThat(near.similarity()).isCloseTo(0.9, org.assertj.core.data.Offset.offset(1e-6));
+        assertThat(near.similarity()).isCloseTo(0.95, org.assertj.core.data.Offset.offset(1e-6));
         assertThat(near.wouldServe()).isTrue();
+        assertThat(near.wouldOffer()).isFalse();
 
-        // Not near enough, by a little: 0.87 is what a near miss measured (README).
+        // Near, not near enough to serve unasked: 0.911 is what another
+        // question measured (README item 44). Its question is offered, and
+        // the reader who takes it gets its answer.
         String nearMiss = "Б ангиллын үнэмлэх авахад юу хэрэгтэй вэ?";
-        vectors.put(nearMiss, toward(1, 0.87));
+        vectors.put(nearMiss, toward(1, 0.91));
         assertThat(service.answer(nearMiss)).isEmpty();
-        assertThat(desk.match(nearMiss).nearest().get(0).wouldServe()).isFalse();
+        assertThat(service.consult(nearMiss)).get().isInstanceOfSatisfying(FaqService.Offered.class, o -> {
+            assertThat(o.faqId()).isEqualTo(v.faq().id());
+            assertThat(o.question()).isEqualTo(Q);
+            assertThat(o.similarity()).isCloseTo(0.91, org.assertj.core.data.Offset.offset(1e-6));
+        });
+        near = desk.match(nearMiss).nearest().get(0);
+        assertThat(near.wouldServe()).isFalse();
+        assertThat(near.wouldOffer()).isTrue();
+        assertThat(desk.match(nearMiss).offerSimilarity()).isEqualTo(0.75);
+        assertThat(service.taken(nearMiss, v.faq().id())).get()
+                .satisfies(s -> assertThat(s.answer().reviewed().faqId()).isEqualTo(v.faq().id()));
+        assertThat(service.taken(nearMiss, v.faq().id() + 1)).as("another answer").isEmpty();
+
+        // Not near: nothing offered, and nothing to take.
+        String far = "Б ангиллын үнэмлэхийн хугацаа дуусвал яах вэ?";
+        vectors.put(far, toward(1, 0.7));
+        assertThat(service.consult(far)).isEmpty();
+        assertThat(desk.match(far).nearest().get(0).wouldOffer()).isFalse();
+        assertThat(service.taken(far, v.faq().id())).isEmpty();
     }
 
     @Test
@@ -339,6 +362,7 @@ class FaqDbTest {
         assertThat(retired.faq().status()).isEqualTo("retired");
         assertThat(retired.faq().retiredBy()).isEqualTo("t_foff2");
         assertThat(service.answer(Q)).isEmpty();
+        assertThat(service.taken(Q, v.faq().id())).as("retired while offered: not taken either").isEmpty();
         assertThat(desk.match(Q).nearest()).as("the desk's test leaves retired answers out")
                 .extracting(n -> n.faq().faq().id()).doesNotContain(v.faq().id());
         assertThat(status(() -> desk.retire(v.faq().id(), OFF2))).isEqualTo(HttpStatus.CONFLICT);
@@ -374,7 +398,10 @@ class FaqDbTest {
     @Test
     void anEmbeddingServerThatDoesNotAnswerSendsTheQuestionToTheModel() {
         FaqService broken = new FaqService(faqs, chunks, new EmbeddingClient(RestClient.builder(), "http://127.0.0.1:9", 1024),
-                new LatinMongolian(chunks), new LawTools(null, null, false, false), 0.88);
+                new LatinMongolian(chunks), new LawTools(null, null, false, false), 0.93, 0.75);
         assertThat(broken.answer(Q)).isEqualTo(Optional.empty());
+        assertThat(broken.consult(Q)).isEqualTo(Optional.empty());
+        // An answer taken is asked for: "not now", not "not this one".
+        assertThatThrownBy(() -> broken.taken(Q, 1)).isInstanceOf(RuntimeException.class);
     }
 }

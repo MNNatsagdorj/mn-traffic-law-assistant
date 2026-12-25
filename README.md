@@ -176,7 +176,10 @@ model, grounded or refused, the confidence, the time taken, and for a
 refusal the check the answer failed (010: `refusal_reason`, the validator's
 own words, which hold rule names, chunk ids and figures, never the question;
 the admin site shows it in Mongolian under Татгалзсан шалтгаан). A question
-a reviewed answer took is logged with `faq:<id>` as its model. The client
+a reviewed answer took is logged with `faq:<id>` as its model, and one whose
+reader took a reviewed answer offered with `faq-taken:<id>`: questions
+their askers found to be that answer's, which the embedding did not, for
+staff to add as its wordings. The client
 address is kept only as a keyed hash. Questions are deleted after
 `config.qa_log_retention_days` (365), daily at 03:30.
 
@@ -223,14 +226,19 @@ enough to it (`011_faq.sql`, `faq/`, item 37).
   actually ask it; not shown) each have a bge-m3 embedding, read as the
   search reads a question (Latin letters in Cyrillic, from a capital).
   Served when the nearest wording is at least `app.faq.min-similarity`
-  (0.88) near, and both name the same licence categories and numbers (Б
-  and B are B; C1; 2). The desk's tester (Турших) shows what a question
+  (0.93) near, and both name the same licence categories and numbers (Б
+  and B are B; C1; 2). Only near, `app.faq.offer-similarity` (0.75) or
+  more with the same categories and numbers: its question is offered
+  first, and the reader who asked the same takes its answer while the model
+  writes its own (item 44). The desk's tester (Турших) shows what a question
   would meet, and why not. When the embedding server or the database does
   not answer, the question goes to the model.
 - **What the reader sees.** The answer, its provisions as under a model's
   answer, and Хянагдсан хариулт with the question it was written for and the
   day it was approved: it was chosen because the reader's question is near
-  it, not the same.
+  it, not the same. Offered, «Хянагдсан хариулттай асуулт» above the answer
+  being written, with the question as a button; taken, the answer comes as
+  a turn of its own under that question, and the one being written stops.
 
 ### Admin site
 
@@ -357,7 +365,12 @@ cd web-citizen && npm install && npm run dev
 ```
 
 The page posts to `/api/chat/stream` and shows the backend's progress steps
-while it waits. Once the model writes, its summary, steps and options so far
+while it waits. When a reviewed answer is near the question, its question
+comes first, above them, as a button («Хянагдсан хариулттай асуулт»): the
+reader who asked the same takes its answer at once, as a new turn, and the
+answer being written stops (`POST /api/chat/reviewed`); the one who did not
+reads on. It stays under the model's answer, and under a refusal or an
+error. Once the model writes, its summary, steps and options so far
 take the steps' place, typed out with a caret at their end, under a line
 saying figures and deadlines are shown once checked (item 42). They hold no
 figure the backend has not checked, and the penalty, deadlines and sources
@@ -389,8 +402,8 @@ the help text and the emergency numbers are drafts until the institution
 approves them.
 
 In production the proxy serves `web-citizen/dist/` at the public origin and
-passes only `/api/chat`, `/api/chat/stream`, `/api/laws`, `/api/rules` and
-`/api/fines` to the backend:
+passes only `/api/chat`, `/api/chat/stream`, `/api/chat/reviewed`,
+`/api/laws`, `/api/rules` and `/api/fines` to the backend:
 unbuffered for the stream (nginx: `proxy_buffering off`), with a read timeout
 longer than an answer takes, and unknown paths falling back to `index.html`.
 The admin site and the rest of `/api` stay on the internal origin.
@@ -676,7 +689,7 @@ INSTITUTIONAL_QUESTIONS.md  the three decisions and the questions as sent
 backend/                  Spring Boot 3.5 / Spring AI 1.1 (Java 21), Dockerfile
   src/main/java/mn/police/assistant/
     TrafficAssistantApplication.java
-    chat/ChatController       POST /api/chat, POST /api/chat/stream (SSE)
+    chat/ChatController       POST /api/chat, POST /api/chat/stream (SSE), POST /api/chat/reviewed
     chat/ChatService          Mongolian system prompt, tool wiring, parsing
     chat/ToolLedger           what the tools returned during one request
     chat/AnswerValidator      answer checked against the ledger; failures refuse
@@ -770,7 +783,9 @@ review queue's "most asked first" ordering counts `cited_ids` in `qa_log`, so
 it has data only once citizens ask.
 
 The citizen site consumes `POST /api/chat/stream` with `{"text": "..."}`:
-`progress` events (`{"step": "Хууль тогтоомжоос хайж байна"}`) while tools
+first, when a reviewed answer is near the question but not near enough to
+serve unasked, one `offer` event (`{"faqId", "question"}`: its question, not
+how near); `progress` events (`{"step": "Хууль тогтоомжоос хайж байна"}`) while tools
 run; one `found` event (`{"hits": [{chunkId, lawId, article, citation, text,
 lastAmendedYear}]}`) with what the search with the question found, the law's
 own text cut as the model gets it, right after that search and before the
@@ -784,8 +799,13 @@ with the answer and say figures are shown once checked. A draft is not the
 model's raw tokens: a number is held back until the two words after it are
 written, every text is checked as the answer's are, and at the first figure
 no tool returned the drafts stop, so that figure is never shown, not even
-for a moment (item 42). `POST /api/chat` returns the same contract in
-one response; there a 503 means the model server is down, not "no answer".
+for a moment (item 42). A client that shows `offer` must show the question
+as offered, not as the answer, and send `POST /api/chat/reviewed` with
+`{"text": the question asked, "faqId"}` only when the reader takes it: that
+returns the reviewed `AnswerContract`, logged as taken for that question, or
+404 (`{"message"}`) when it is not offered for it now (retired, or its law
+changed). `POST /api/chat` returns the same contract in
+one response, and no offer; there a 503 means the model server is down, not "no answer".
 Any other client must show what the site shows: `citations[]` linking to
 legalinfo.mn, `penalty` as its own block (headed «Тооцоолсон шийтгэлийн
 хэмжээ» unless the row is signed off, with licence deprivation and the
@@ -2057,6 +2077,70 @@ the penalty parser.
       step with a tool's name in it, which the answer drops, stops nothing;
     - `ChatPromptTest`: the rule, without the words;
     - the whole suite: 220 tests.
+44. **Another question got the reviewed answer, and few paraphrases got
+    theirs.** The first reviewed answer was drafted for drunk driving
+    (`REVIEWED_ANSWER_DRAFTS.md`), with ten other wordings, and tried as
+    the chat weighs a question: bge-m3, served at 0.88. Of 12 paraphrases
+    written after the wordings, 1 was served; of 17 other questions on the
+    same subject, 1 was, "Согтуу хүнд машинаа жолоодуулбал ямар шийтгэлтэй
+    вэ?" (letting a drunk person drive, Зөрчлийн тухай хууль 14.7.4, 100
+    units), at 0.911, and given the driver's answer. Most paraphrases fell
+    at 0.78–0.87, where the other questions fell too.
+
+    Two ways of telling them apart were measured, on those and on a third
+    round written before any score was seen (10 paraphrases, 10 other
+    questions), against the question and its wordings:
+
+    | | Paraphrases served (22) | Other questions served (27) | Time |
+    |---|---|---|---|
+    | bge-m3, 0.88 | 2 | 1 | at once |
+    | Reranker bge-reranker-v2-m3, 0.99 | 14 | 3 | 2.6 s (CPU) |
+    | Reranker, 0.95 | 15 | 8 | |
+    | The 4B asked "the same thing?" | 8 | 1 | 1 s (GPU) |
+    | The 4B asked "does this answer it?" | 5 | 2 | 1 s |
+    | Both say yes | 3 | 0 | 2 s |
+
+    The reranker scored letting a drunk person drive 1.000, its raw score
+    above 12 of the 14 paraphrases it scored highest, and "no licence,
+    sober" 1.000 against "no licence, drunk": it weighs whether a text bears
+    on the question, not whether this answer answers it. It took 7 GB. The
+    4B said "not the same" to plain paraphrases ("Согтууруулах ундаа
+    хэрэглэсэн жолоочид ямар шийтгэл оноох вэ?", both prompts), and the two
+    prompts disagreed on 17 of the 61 questions; "both say yes" had been
+    picked on the first two rounds and served none of the third's ten.
+
+    The reader knows which question they asked. So an answer is served
+    unasked only at `app.faq.min-similarity` 0.93, above every other
+    question measured; from `app.faq.offer-similarity` 0.75, with the same
+    categories and numbers, its question is offered first (an `offer`
+    event, «Хянагдсан хариулттай асуулт» above the answer being written),
+    and the reader who takes it gets the reviewed answer at once
+    (`POST /api/chat/reviewed`, which asks `FaqService.taken` whether it is
+    still offered for that question), and the answer being written stops.
+    The one who does not reads the model's. On these sets 19 of the 22
+    paraphrases are offered and 1 is served unasked; 14 of the 27 other
+    questions are offered, which their readers leave, and none is served.
+    A reviewed answer taken is logged as `faq-taken:<id>`, with the
+    question as asked: the wordings people use, for staff to add. The
+    desk's tester says which answers a question would be offered.
+
+    Checked:
+    - `FaqDbTest`: served at 0.95, offered at 0.91 and taken, not offered
+      at 0.7 nor for another category, nor taken once retired or by
+      another id; with the embedding server down, consulting gives nothing
+      and taking fails;
+    - `ChatFlowDbTest`: the offer comes first, as id and question, and the
+      model answers; taken, the answer comes with no model and is logged
+      `faq-taken:77`; 404 for one not offered, 400 without an id, 503 with
+      the embedding server down;
+    - the citizen site's tests: taking stops the answer being written and
+      shows the reviewed one under its own question; the offer stays under
+      the model's answer and waits while another question is answered; one
+      not given now says so, and one that failed is taken again, not asked
+      again; the admin site's tester;
+    - the whole suite: 223 tests; the citizen site 57, the admin site 27.
+    Not tried on the running site: no reviewed answer is approved yet, and
+    one needs a qa and an official account (the four-eyes rule).
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -2070,11 +2154,12 @@ answer the question: a wrong reading of a cited provision is served (item
 33). Only the search with the question reads Latin letters (item 36): the
 Дүрэм and Торгууль search fields do not, and a word the law does not have
 gets the likeliest spelling, which may be wrong ("martsan" is read марцан,
-not мартсан). The reviewed answers' threshold rests on twelve paraphrases
-written for the test, not on real questions, and a meaning carried by a
+not мартсан). The reviewed answers' thresholds rest on paraphrases
+written for the test (items 37 and 44), not on real questions, and a meaning carried by a
 word rather than a letter or a digit ("хоёр дахь удаа", a second time) is
 not compared: write the other wordings, and try them with Турших. No
-reviewed answer has been written yet. On Ollama the 4B's answers are
+reviewed answer has been approved yet: the drunk-driving draft waits for a
+qa and an official account. On Ollama the 4B's answers are
 short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
 so the licence questions want a reviewed answer; it writes "5 хоног" for a
 window of five working days, which the duration check, comparing numbers,

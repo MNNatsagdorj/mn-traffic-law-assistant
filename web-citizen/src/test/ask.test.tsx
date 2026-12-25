@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MESSAGES, type Answer } from '../api/chat';
 import { AppRoutes } from '../App';
 import { CONFIRM_START } from '../lib/format';
-import { ANSWER, DISCLAIMER, fakeServer, HITS, LAWS, REFUSAL } from './fakeServer';
+import { ANSWER, DISCLAIMER, fakeServer, HITS, LAWS, REFUSAL, REVIEWED } from './fakeServer';
 
 let server: ReturnType<typeof fakeServer>;
 
@@ -448,6 +448,84 @@ describe('the field', () => {
     expect(server.questions()).toHaveLength(2);
     await answerWith(ANSWER);
     expect(screen.getAllByTestId('turn')).toHaveLength(1);
+  });
+});
+
+describe('a reviewed answer offered', () => {
+  const OFFERED = REVIEWED.reviewed!.question!;
+
+  /** Asks, and the backend offers the reviewed answer's question first. */
+  async function askOffered(user: User) {
+    await askFirst(user);
+    await act(async () => server.stream().offer({ faqId: 12, question: OFFERED }));
+    return screen.findByTestId('offer');
+  }
+
+  it('offers the question; taking it stops the answer being written and shows the reviewed one', async () => {
+    const user = userEvent.setup();
+    open();
+    const offer = await askOffered(user);
+    expect(offer).toHaveTextContent('Хянагдсан хариулттай асуулт');
+    expect(offer).toHaveTextContent('Таны асуулт үүнтэй ижил бол дарна уу:');
+    expect(offer).toHaveTextContent('Хянагдсан хариулт шууд гарч, бичиж буй хариулт зогсоно.');
+    // Not taken, the model's answer is written meanwhile.
+    await act(async () => server.stream().draft({ situationSummary: 'Согтуугаар жолоодсон', immediateSteps: [], options: [] }));
+    expect(await screen.findByTestId('draft')).toBeInTheDocument();
+
+    await user.click(within(offer).getByRole('button', { name: OFFERED }));
+    expect(server.stream().state.aborted).toBe(true);
+    // What was asked goes with it: the log records it as taken for that question.
+    expect(server.taken()).toHaveLength(1);
+    expect(server.taken()[0].body).toEqual({ text: QUESTION, faqId: 12 });
+    const card = await screen.findByTestId('answer');
+    expect(within(card).getByTestId('reviewed')).toHaveTextContent('Хянагдсан хариулт');
+    expect(card).toHaveTextContent(REVIEWED.situationSummary!);
+
+    const turns = screen.getAllByTestId('turn');
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toHaveTextContent('Хянагдсан хариултыг сонгосон тул энэ хариултыг зогсоолоо.');
+    expect(turns[1]).toHaveTextContent(OFFERED);
+    expect(screen.queryByTestId('offer')).toBeNull();
+    expect(server.questions()).toHaveLength(1);
+  });
+
+  it('keeps the offer under the model\'s answer, and not while another question is answered', async () => {
+    const user = userEvent.setup();
+    open();
+    await askOffered(user);
+    await answerWith(ANSWER);
+    const offer = screen.getByTestId('offer');
+    expect(offer).toHaveTextContent('Хянагдсан хариулт доор гарна.');
+
+    await user.type(screen.getByLabelText('Асуулт'), 'Хоёр дахь асуулт{Enter}');
+    expect(within(offer).getByRole('button', { name: OFFERED })).toBeDisabled();
+    await act(async () => server.stream().answer(ANSWER));
+    await waitFor(() => expect(screen.getAllByTestId('answer')).toHaveLength(2));
+
+    await user.click(within(offer).getByRole('button', { name: OFFERED }));
+    await waitFor(() => expect(screen.getAllByTestId('answer')).toHaveLength(3));
+    expect(server.taken()[0].body).toEqual({ text: QUESTION, faqId: 12 });
+    // The answer it was offered with stays as it was.
+    expect(screen.getAllByTestId('answer')[0]).toHaveTextContent(ANSWER.situationSummary!);
+  });
+
+  it('says so when the answer taken is not given now, and tries again only where that can help', async () => {
+    const user = userEvent.setup();
+    open();
+    server.state.takeRefusals.push({ status: 503, body: { message: MESSAGES.unavailable } },
+      { status: 404, body: { message: MESSAGES.gone } });
+    await askOffered(user);
+    await answerWith(ANSWER);
+    await user.click(within(screen.getByTestId('offer')).getByRole('button', { name: OFFERED }));
+    await expectAlert(MESSAGES.unavailable);
+
+    // Taken again, not asked again.
+    await user.click(button('Дахин оролдох'));
+    await expectAlert(MESSAGES.gone);
+    expect(server.taken()).toHaveLength(2);
+    expect(server.taken()[1].body).toEqual({ text: QUESTION, faqId: 12 });
+    expect(server.questions()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Дахин оролдох' })).toBeNull();
   });
 });
 

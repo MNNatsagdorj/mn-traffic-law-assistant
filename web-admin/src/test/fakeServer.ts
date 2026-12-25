@@ -215,14 +215,18 @@ export function fakeServer(account: FakeAccount = { username: 'bat', displayName
     if (route === '/api/review/faq' && method === 'GET') return json(200, s.faqs);
     if (route === '/api/review/faq/provisions') return json(200, q === 'none' ? [] : PROVISIONS);
     if (route === '/api/review/faq/match') {
+      // As FaqService.weighed, with only the first answer the chat may serve counting.
       const near = (v: FaqView, similarity: number, codesAgree: boolean) => ({
         faq: v, wording: v.faq!.question, similarity, codesAgree,
-        wouldServe: codesAgree && v.faq!.served && similarity >= 0.88 });
+        wouldServe: codesAgree && v.faq!.served && similarity >= 0.93,
+        wouldOffer: codesAgree && v.faq!.served && similarity >= 0.75 && similarity < 0.93 });
       const approved = s.faqs.find(v => v.faq!.served)!;
       const draft = s.faqs.find(v => v.faq!.status === 'draft')!;
       const b = !/^C /.test(q);
-      return json(200, { searchedAs: q.replace(/^b /, 'Б '), minSimilarity: 0.88,
-                         nearest: [near(approved, 0.93, b), near(draft, 0.81, true)] });
+      // A question that starts "Ойр": near the approved answer, not near enough to serve.
+      const similarity = /^Ойр /.test(q) ? 0.85 : 0.95;
+      return json(200, { searchedAs: q.replace(/^b /, 'Б '), minSimilarity: 0.93, offerSimilarity: 0.75,
+                         nearest: [near(approved, similarity, b), near(draft, 0.81, true)] });
     }
     if (route === '/api/review/faq' && method === 'POST') {
       const f: Faq = { ...FAQ_BASE, id: 100 + s.faqs.length, question: String(body?.question),

@@ -488,16 +488,17 @@ class ChatFlowDbTest {
         assertThat(refused.get("client_hash")).as("no address outside a request").isNull();
     }
 
+    static final AnswerContract REVIEWED = new AnswerContract("Б ангиллын үнэмлэхээр суудлын автомашин жолоодно.",
+            List.of(), List.of(), null, List.of(),
+            List.of(new AnswerContract.Citation("durem:2.1", "durem", "2.1", null, "2.1. …", null)),
+            Confidence.HIGH, null, LawTools.DISCLAIMER_MN,
+            new AnswerContract.Reviewed(77, "Б ангиллын үнэмлэхээр юу жолоодох вэ?",
+                    java.time.OffsetDateTime.parse("2026-12-24T09:00:00+08:00")));
+
     @Test
     void aReviewedAnswerIsServedAtOnceWithoutTheSearchOrTheModel() {
-        var reviewed = new AnswerContract("Б ангиллын үнэмлэхээр суудлын автомашин жолоодно.",
-                List.of(), List.of(), null, List.of(),
-                List.of(new AnswerContract.Citation("durem:2.1", "durem", "2.1", null, "2.1. …", null)),
-                Confidence.HIGH, null, LawTools.DISCLAIMER_MN,
-                new AnswerContract.Reviewed(77, "Б ангиллын үнэмлэхээр юу жолоодох вэ?",
-                        java.time.OffsetDateTime.parse("2026-12-24T09:00:00+08:00")));
-        when(faqs.answer(anyString())).thenReturn(java.util.Optional.of(
-                new FaqService.Served(reviewed, 77, 0.95, List.of("durem:2.1"))));
+        when(faqs.consult(anyString())).thenReturn(java.util.Optional.<FaqService.Found>of(
+                new FaqService.Served(REVIEWED, 77, 0.95, List.of("durem:2.1"))));
         int before = logged().size();
 
         var sse = http.postForEntity("/api/chat/stream",
@@ -514,6 +515,65 @@ class ChatFlowDbTest {
         assertThat(row.get("refused")).isEqualTo(false);
         assertThat(row.get("confidence")).isEqualTo("HIGH");
         assertThat(row.get("cited_ids").toString()).contains("durem:2.1");
+    }
+
+    @Test
+    void aReviewedAnswerOnlyNearIsOfferedFirstAndTheModelAnswersMeanwhile() {
+        when(faqs.consult(anyString())).thenReturn(java.util.Optional.<FaqService.Found>of(
+                new FaqService.Offered(77, "Б ангиллын үнэмлэхээр юу жолоодох вэ?", 0.85)));
+
+        String body = http.postForEntity("/api/chat/stream",
+                new HttpEntity<>(Map.of("text", "Согтуу жолоодсон"), jsonHeaders()), String.class).getBody();
+
+        // The question offered, not how near it is: that is the reader's to judge.
+        assertThat(body).contains("event:offer")
+                .contains("data:{\"faqId\":77,\"question\":\"Б ангиллын үнэмлэхээр юу жолоодох вэ?\"}")
+                .doesNotContain("similarity");
+        assertThat(body.indexOf("event:offer")).as("before anything else").isLessThan(body.indexOf("event:progress"));
+        assertThat(requests).as("the model answers as before").isNotEmpty();
+        assertThat(body).contains("event:draft").contains("event:answer").contains("\"confidence\":\"MEDIUM\"");
+    }
+
+    @Test
+    void aReviewedAnswerTakenIsServedAndLoggedAsTaken() {
+        String asked = "Согтуу жолоодсон";
+        when(faqs.taken(asked, 77L)).thenReturn(java.util.Optional.of(
+                new FaqService.Served(REVIEWED, 77, 0.85, List.of("durem:2.1"))));
+        int before = logged().size();
+
+        var taken = http.postForEntity("/api/chat/reviewed",
+                new HttpEntity<>(Map.of("text", asked, "faqId", 77), jsonHeaders()), Map.class);
+
+        assertThat(taken.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(taken.getBody()).containsEntry("confidence", "HIGH");
+        assertThat(taken.getBody().get("reviewed").toString()).contains("faqId=77");
+        assertThat(requests).as("no model").isEmpty();
+        List<Map<String, Object>> rows = logged();
+        assertThat(rows).hasSize(before + 1);
+        Map<String, Object> row = rows.get(rows.size() - 1);
+        // Asked one way, taken as another's answer: for staff to add as a wording.
+        assertThat(row.get("model")).isEqualTo("faq-taken:77");
+        assertThat(PiiCipher.fromBase64(LOG_KEY_ID, LOG_KEY).decrypt((byte[]) row.get("question_enc"), "qa_log.question"))
+                .isEqualTo(asked);
+        assertThat(row.get("cited_ids").toString()).contains("durem:2.1");
+
+        // Not what the question is offered now: the page says so, nothing is logged.
+        var gone = http.postForEntity("/api/chat/reviewed",
+                new HttpEntity<>(Map.of("text", asked, "faqId", 78), jsonHeaders()), Map.class);
+        assertThat(gone.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(gone.getBody()).containsEntry("message", ChatController.GONE);
+        assertThat(logged()).hasSize(before + 1);
+
+        var noId = http.postForEntity("/api/chat/reviewed",
+                new HttpEntity<>(Map.of("text", asked), jsonHeaders()), String.class);
+        assertThat(noId.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // The embedding server down: not now, rather than not this one.
+        when(faqs.taken(anyString(), org.mockito.ArgumentMatchers.eq(79L))).thenThrow(new IllegalStateException("down"));
+        var down = http.postForEntity("/api/chat/reviewed",
+                new HttpEntity<>(Map.of("text", asked, "faqId", 79), jsonHeaders()), Map.class);
+        assertThat(down.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(down.getBody()).containsKey("message");
     }
 
     static HttpHeaders jsonHeaders() {

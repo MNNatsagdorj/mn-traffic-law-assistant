@@ -898,6 +898,54 @@
         "tags" : [ "chat-controller" ]
       }
     },
+    "/api/chat/reviewed" : {
+      "post" : {
+        "operationId" : "chatReviewed",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Taken"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AnswerContract"
+                }
+              }
+            },
+            "description" : "The reviewed answer"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "Not offered for this question now"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "The embedding server or the database does not answer"
+          }
+        },
+        "tags" : [ "chat-controller" ]
+      }
+    },
     "/api/chat/stream" : {
       "post" : {
         "operationId" : "stream",
@@ -2614,11 +2662,15 @@
               "$ref" : "#/components/schemas/Near"
             }
           },
+          "offerSimilarity" : {
+            "type" : "number",
+            "format" : "double"
+          },
           "searchedAs" : {
             "type" : [ "string", "null" ]
           }
         },
-        "required" : [ "minSimilarity", "nearest", "searchedAs" ]
+        "required" : [ "minSimilarity", "nearest", "offerSimilarity", "searchedAs" ]
       },
       "Me" : {
         "type" : "object",
@@ -2667,11 +2719,14 @@
           "wording" : {
             "type" : [ "string", "null" ]
           },
+          "wouldOffer" : {
+            "type" : "boolean"
+          },
           "wouldServe" : {
             "type" : "boolean"
           }
         },
-        "required" : [ "codesAgree", "faq", "similarity", "wording", "wouldServe" ]
+        "required" : [ "codesAgree", "faq", "similarity", "wording", "wouldOffer", "wouldServe" ]
       },
       "NewAccount" : {
         "type" : "object",
@@ -3061,7 +3116,19 @@
           }
         }
       },
-      "ServerSentEventObject" : { }
+      "ServerSentEventObject" : { },
+      "Taken" : {
+        "type" : "object",
+        "properties" : {
+          "faqId" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      }
     }
   }
 }

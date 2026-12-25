@@ -47,10 +47,16 @@ app:
     # Reviewed answers to frequent questions (011_faq.sql, FaqService): served
     # in place of the model's when the question's embedding is at least this
     # near one of the answer's wordings, and their licence categories and
-    # numbers agree. 0.88 is just above the nearest near miss measured with
-    # bge-m3 (0.866, "drunk driving, a second time" against "drunk driving"),
-    # README. Above 1: never served.
-    min-similarity: 0.88
+    # numbers agree. Above every other question measured with bge-m3: letting
+    # a drunk person drive was 0.911 near "caught driving drunk" (README item
+    # 44), so 0.88 served it that answer. Above 1: never served.
+    min-similarity: 0.93
+    # Near, less than that: the page offers the answer's question, and the
+    # reader takes its answer if it is what they asked, while the model writes
+    # its own. 20 of 22 paraphrases written for the test were this near, and
+    # 14 of 27 other questions on the same subject, which the reader leaves.
+    # At min-similarity or above: never offered.
+    offer-similarity: 0.75
   llm:
     # Appends Qwen3's "/no_think" soft switch to the system prompt. Thinking
     # roughly doubles latency; ChatService strips a <think> block either way.

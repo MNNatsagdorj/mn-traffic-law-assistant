@@ -480,14 +480,17 @@ public class ChatService {
         // An answer staff wrote and an official approved, when the question is
         // close enough to the one it was written for: at once, with no search
         // and no model, and labelled as reviewed on the page.
-        java.util.Optional<FaqService.Served> reviewed = faqs.answer(question);
-        if (reviewed.isPresent()) {
-            FaqService.Served faq = reviewed.get();
+        FaqService.Found reviewed = faqs.consult(question).orElse(null);
+        if (reviewed instanceof FaqService.Served faq) {
             qaLog.record(question, faq.answer(), faq.chunkIds(), null,
                     (System.nanoTime() - started) / 1_000_000, clientAddress, FAQ_MODEL + faq.faqId());
             return faq.answer();
         }
         Consumer<ChatEvent> tell = events == null ? e -> {} : events;
+        // Only near one: its question is offered first, and the reader who
+        // asked the same takes its answer (taken) without waiting for the
+        // model's, which goes on meanwhile for the reader who did not.
+        if (reviewed instanceof FaqService.Offered offered) send(tell, ChatEvent.offer(offered));
         ToolLedger ledger = new ToolLedger(step -> tell.accept(ChatEvent.progress(step.mn)));
         // Searched before the model's turn, and before waiting for it: a
         // search needs no model, and the reader can read what it found while
@@ -597,11 +600,42 @@ public class ChatService {
     }
 
     /**
+     * The reviewed answer {@code faqId}, which the reader was offered with the
+     * answer to {@code question} ("offer" event) and took in its place: when
+     * it is still what the question is offered or served (FaqService.taken),
+     * logged with {@link #FAQ_TAKEN}. The answer the model was writing is not
+     * logged: the page stops waiting for it, which ends it.
+     *
+     * @return empty when it no longer is: retired, its law changed, another id
+     * @throws ModelUnavailableException when the embedding server or the
+     *         database does not answer: not now, rather than not this one
+     */
+    public Optional<AnswerContract> taken(String question, long faqId, String clientAddress) {
+        long started = System.nanoTime();
+        Optional<FaqService.Served> faq;
+        try {
+            faq = faqs.taken(question, faqId);
+        } catch (RuntimeException e) {
+            throw new ModelUnavailableException(e);
+        }
+        faq.ifPresent(f -> qaLog.record(question, f.answer(), f.chunkIds(), null,
+                (System.nanoTime() - started) / 1_000_000, clientAddress, FAQ_TAKEN + f.faqId()));
+        return faq.map(FaqService.Served::answer);
+    }
+
+    /**
      * qa_log's model for a reviewed answer, with its id after it ("faq:12"):
      * the log tells which questions were answered by which reviewed answer,
      * and which by the model.
      */
     public static final String FAQ_MODEL = "faq:";
+
+    /**
+     * qa_log's model for a reviewed answer offered and taken ("faq-taken:12"):
+     * questions their askers found to be one a reviewed answer was written
+     * for, though the embedding did not, for staff to add as its wordings.
+     */
+    public static final String FAQ_TAKEN = "faq-taken:";
 
     /** The id of the search the service runs with the question itself (conversation). */
     static final String QUESTION_SEARCH = "search_question";
@@ -721,7 +755,10 @@ public class ChatService {
     }
 
     /**
-     * Server-sent events for perceived latency: a "progress" event as each
+     * Server-sent events for perceived latency: first an "offer" event with
+     * the question of a reviewed answer near the question, when there is one
+     * (FaqService.Offered: its answer is the reader's to take, {@link #taken}),
+     * a "progress" event as each
      * tool runs, one "found" event with what the search with the question
      * found, "draft" events with the answer's prose as the model writes it,
      * then one "answer" event with the validated answer, which takes the
@@ -834,18 +871,20 @@ public class ChatService {
                 lawTools.disclaimer());
     }
 
-    /** One server-sent event: {@code type} is "progress", "found", "draft" or "answer". */
+    /** One server-sent event: {@code type} is "offer", "progress", "found", "draft" or "answer". */
     public record ChatEvent(String type, String step, List<LawTools.SearchHit> hits, AnswerDraft.Draft draft,
-                            AnswerContract answer) {
-        static ChatEvent progress(String step) { return new ChatEvent("progress", step, null, null, null); }
+                            FaqService.Offered offer, AnswerContract answer) {
+        static ChatEvent progress(String step) { return new ChatEvent("progress", step, null, null, null, null); }
 
         static ChatEvent found(List<LawTools.SearchHit> hits) {
-            return new ChatEvent("found", null, List.copyOf(hits), null, null);
+            return new ChatEvent("found", null, List.copyOf(hits), null, null, null);
         }
 
-        static ChatEvent draft(AnswerDraft.Draft d) { return new ChatEvent("draft", null, null, d, null); }
+        static ChatEvent draft(AnswerDraft.Draft d) { return new ChatEvent("draft", null, null, d, null, null); }
 
-        static ChatEvent answer(AnswerContract a) { return new ChatEvent("answer", null, null, null, a); }
+        static ChatEvent offer(FaqService.Offered o) { return new ChatEvent("offer", null, null, null, o, null); }
+
+        static ChatEvent answer(AnswerContract a) { return new ChatEvent("answer", null, null, null, null, a); }
     }
 
     public static class ModelUnavailableException extends RuntimeException {

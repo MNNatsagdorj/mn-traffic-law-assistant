@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/reviewed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["chatReviewed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/stream": {
         parameters: {
             query?: never;
@@ -765,6 +781,8 @@ export interface components {
             /** Format: double */
             minSimilarity: number;
             nearest: components["schemas"]["Near"][] | null;
+            /** Format: double */
+            offerSimilarity: number;
             searchedAs: string | null;
         };
         Me: {
@@ -782,6 +800,7 @@ export interface components {
             /** Format: double */
             similarity: number;
             wording: string | null;
+            wouldOffer: boolean;
             wouldServe: boolean;
         };
         NewAccount: {
@@ -931,6 +950,11 @@ export interface components {
             code?: string | null;
         };
         ServerSentEventObject: unknown;
+        Taken: {
+            /** Format: int64 */
+            faqId?: number | null;
+            text?: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -1685,6 +1709,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswerContract"];
+                };
+            };
+        };
+    };
+    chatReviewed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Taken"];
+            };
+        };
+        responses: {
+            /** @description The reviewed answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerContract"];
+                };
+            };
+            /** @description Not offered for this question now */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The embedding server or the database does not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

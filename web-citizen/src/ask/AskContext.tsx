@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ask, AskError, isAbort, MAX_QUESTION_CHARS, MESSAGES, type Answer, type Draft, type Failure, type Hit } from '../api/chat';
+import {
+  ask, AskError, isAbort, MAX_QUESTION_CHARS, MESSAGES, takeOffer,
+  type Answer, type Draft, type Failure, type Hit, type Offer,
+} from '../api/chat';
 
 /** One question and what came of it. */
 export interface Turn {
@@ -12,6 +15,15 @@ export interface Turn {
   found: Hit[];
   /** The answer's prose as it is written, until the checked answer takes its place. */
   draft: Draft | null;
+  /** The question of a reviewed answer near this one, offered with its answer. */
+  offer: Offer | null;
+  /** The reader took that answer: a later turn shows it, and this one's was stopped if it was being written. */
+  offerTaken: boolean;
+  /**
+   * This turn is a reviewed answer the reader took, offered with the answer
+   * to {@code asked}: its question is the reviewed answer's.
+   */
+  taken: { asked: string; faqId: number } | null;
   answer: Answer | null;
   error: { kind: Failure; message: string } | null;
   startedAt: number;
@@ -24,6 +36,11 @@ interface Asking {
   /** False when the text cannot be asked (empty, too long, or busy). */
   submit: (text: string) => boolean;
   retry: (id: number) => void;
+  /**
+   * Takes the reviewed answer offered with turn {@code id}'s, as a new turn;
+   * the answer being written for it, if it is, is stopped.
+   */
+  take: (id: number) => void;
   /** Stops waiting for the answer in progress. */
   stop: () => void;
   /** A clean page: the questions and answers are gone, nothing is kept. */
@@ -47,6 +64,9 @@ export function withStep(steps: string[], step: string): string[] {
   return [...steps, step];
 }
 
+/** What a turn starts as, and starts again as when retried. */
+const FRESH = { status: 'pending' as const, draft: null, answer: null, error: null };
+
 /**
  * The thread. It lives above the pages, so looking at the help page does not
  * lose an answer, and only in memory, so closing the page does.
@@ -60,12 +80,16 @@ export function AskProvider({ children }: { children: ReactNode }) {
     setTurns(all => all.map(t => (t.id === id ? { ...t, ...change(t) } : t)));
   }, []);
 
-  const run = useCallback((id: number, question: string) => {
+  const run = useCallback((id: number, question: string, taken: Turn['taken']) => {
     const controller = new AbortController();
     running.current = controller;
-    ask(question, step => patch(id, t => ({ steps: withStep(t.steps, step) })), controller.signal,
-        found => patch(id, () => ({ found })),
-        draft => patch(id, () => ({ draft })))
+    const answered = taken
+      ? takeOffer(taken.asked, taken.faqId, controller.signal)
+      : ask(question, step => patch(id, t => ({ steps: withStep(t.steps, step) })), controller.signal,
+          found => patch(id, () => ({ found })),
+          draft => patch(id, () => ({ draft })),
+          offer => patch(id, () => ({ offer })));
+    answered
       .then(answer => patch(id, () => ({ status: 'done', answer, draft: null })))
       .catch((e: unknown) => {
         if (controller.signal.aborted || isAbort(e)) {
@@ -86,9 +110,9 @@ export function AskProvider({ children }: { children: ReactNode }) {
     if (!question || question.length > MAX_QUESTION_CHARS || running.current) return false;
     const id = nextId.current++;
     setTurns(all => [...all, {
-      id, question, status: 'pending', steps: [], found: [], draft: null, answer: null, error: null, startedAt: Date.now(),
+      id, question, ...FRESH, steps: [], found: [], offer: null, offerTaken: false, taken: null, startedAt: Date.now(),
     }]);
-    run(id, question);
+    run(id, question, null);
     return true;
   }, [run]);
 
@@ -96,9 +120,28 @@ export function AskProvider({ children }: { children: ReactNode }) {
     if (running.current) return;
     const turn = turns.find(t => t.id === id);
     if (!turn) return;
-    patch(id, () => ({ status: 'pending', steps: [], found: [], draft: null, answer: null, error: null, startedAt: Date.now() }));
-    run(id, turn.question);
+    // Asked again, the question is offered again, or not.
+    patch(id, t => ({ ...FRESH, steps: [], found: [], startedAt: Date.now(),
+      ...(t.taken ? {} : { offer: null, offerTaken: false }) }));
+    run(id, turn.question, turn.taken);
   }, [turns, patch, run]);
+
+  const take = useCallback((id: number) => {
+    const turn = turns.find(t => t.id === id);
+    if (!turn?.offer || turn.offerTaken) return;
+    // Only the answer being written for this question gives way; another
+    // question in progress is the reader's to wait for or stop.
+    if (running.current && turn.status !== 'pending') return;
+    running.current?.abort();
+    const offer = turn.offer;
+    const next = nextId.current++;
+    const taken = { asked: turn.question, faqId: offer.faqId };
+    setTurns(all => [...all.map(t => (t.id === id ? { ...t, offerTaken: true } : t)), {
+      id: next, question: offer.question, ...FRESH, steps: [], found: [], offer: null, offerTaken: false, taken,
+      startedAt: Date.now(),
+    }]);
+    run(next, offer.question, taken);
+  }, [turns, run]);
 
   const stop = useCallback(() => running.current?.abort(), []);
 
@@ -112,8 +155,8 @@ export function AskProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => running.current?.abort(), []);
 
   const busy = turns.some(t => t.status === 'pending');
-  const value = useMemo(() => ({ turns, busy, submit, retry, stop, reset }),
-      [turns, busy, submit, retry, stop, reset]);
+  const value = useMemo(() => ({ turns, busy, submit, retry, take, stop, reset }),
+      [turns, busy, submit, retry, take, stop, reset]);
   return <AskContext.Provider value={value}>{children}</AskContext.Provider>;
 }
 

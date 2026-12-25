@@ -56,14 +56,27 @@ export interface DraftOption {
   costMn: string | null;
 }
 
+/**
+ * The question of a reviewed answer near the one asked (the stream's "offer"
+ * event, FaqService.Offered), which comes before anything else. Near is not
+ * the same: the reader, who knows what they asked, takes its answer
+ * ({@link takeOffer}) or leaves it, and the model's answer comes meanwhile.
+ * Typed here by hand, as Hit is.
+ */
+export interface Offer {
+  faqId: number;
+  question: string;
+}
+
 /** ChatController.MAX_QUESTION_CHARS: both count UTF-16 units. */
 export const MAX_QUESTION_CHARS = 2000;
 
 /**
  * Why no answer came. Each is something else to the person asking: check the
- * network, come back later, wait a minute, shorten the question, try again.
+ * network, come back later, wait a minute, shorten the question, try again,
+ * ask again (a reviewed answer taken that is not given now).
  */
-export type Failure = 'network' | 'unavailable' | 'busy' | 'rejected' | 'failed';
+export type Failure = 'network' | 'unavailable' | 'busy' | 'rejected' | 'failed' | 'gone';
 
 export const MESSAGES: Record<Failure, string> = {
   network: 'Сервертэй холбогдож чадсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.',
@@ -71,6 +84,7 @@ export const MESSAGES: Record<Failure, string> = {
   busy: 'Хэт олон асуулт ирлээ. Нэг минутын дараа дахин оролдоно уу.',
   rejected: `Асуултаа ${MAX_QUESTION_CHARS} тэмдэгтэд багтаан бичнэ үү.`,
   failed: 'Хариулт авч чадсангүй. Дахин оролдоно уу.',
+  gone: 'Энэ хянагдсан хариулт одоогоор өгөгдөхгүй байна. Асуултаа дахин асууна уу.',
 };
 
 export class AskError extends Error {
@@ -133,6 +147,17 @@ function hits(json: string): Hit[] {
 
 const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
+/** The question an "offer" event offers; null without an id or a question. */
+function offer(json: string): Offer | null {
+  try {
+    const o = JSON.parse(json) as Record<string, unknown> | null;
+    const question = textOrNull(o?.question);
+    return o && Number.isSafeInteger(o.faqId) && question ? { faqId: o.faqId as number, question } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The prose of a "draft" event; null when it holds none. */
 function draft(json: string): Draft | null {
   try {
@@ -158,12 +183,14 @@ function draft(json: string): Draft | null {
  * answer's prose as the model writes it, before the answer exists; the
  * promise resolves with the one validated answer, which takes the draft's
  * place. A draft holds no figure the backend has not checked: an amount shown
- * and then withdrawn has still been read.
+ * and then withdrawn has still been read. {@code onOffer} is called first,
+ * when a reviewed answer is near the question, with its question.
  *
  * @throws AskError when no answer came; the abort error when {@code signal} fired
  */
 export async function ask(text: string, onStep: (step: string) => void, signal?: AbortSignal,
-                          onFound?: (found: Hit[]) => void, onDraft?: (draft: Draft) => void): Promise<Answer> {
+                          onFound?: (found: Hit[]) => void, onDraft?: (draft: Draft) => void,
+                          onOffer?: (offer: Offer) => void): Promise<Answer> {
   let r: Response;
   try {
     r = await fetch('/api/chat/stream', {
@@ -192,6 +219,9 @@ export async function ask(text: string, onStep: (step: string) => void, signal?:
       } else if (e.event === 'draft') {
         const written = draft(e.data);
         if (written) onDraft?.(written);
+      } else if (e.event === 'offer') {
+        const offered = offer(e.data);
+        if (offered) onOffer?.(offered);
       } else if (e.event === 'answer') {
         try {
           found = JSON.parse(e.data) as Answer;
@@ -226,6 +256,33 @@ export async function ask(text: string, onStep: (step: string) => void, signal?:
   } else {
     answer = take(parser.feed(await r.text()));
   }
+  if (!answer || typeof answer !== 'object') throw new AskError('failed');
+  return answer;
+}
+
+/**
+ * The reviewed answer offered with the answer to {@code text}, which the
+ * reader took in its place. The backend logs it as taken for that question.
+ *
+ * @throws AskError when it did not come ('gone': not given now); the abort error when {@code signal} fired
+ */
+export async function takeOffer(text: string, faqId: number, signal?: AbortSignal): Promise<Answer> {
+  let r: Response;
+  try {
+    r = await fetch('/api/chat/reviewed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ text, faqId }),
+      signal,
+    });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw new AskError('network');
+  }
+  // Retired, or its law changed, since it was offered.
+  if (r.status === 404) throw new AskError('gone', await serverMessage(r));
+  if (!r.ok) throw await refusal(r);
+  const answer = (await r.json().catch(() => null)) as Answer | null;
   if (!answer || typeof answer !== 'object') throw new AskError('failed');
   return answer;
 }

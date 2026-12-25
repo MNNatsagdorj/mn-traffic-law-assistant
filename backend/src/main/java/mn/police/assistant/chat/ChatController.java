@@ -1,6 +1,12 @@
 package mn.police.assistant.chat;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import mn.police.assistant.web.ApiError;
+import mn.police.assistant.web.ApiException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -17,10 +23,14 @@ import java.util.Map;
 
 /**
  * POST /api/chat returns one validated {@link AnswerContract}.
- * POST /api/chat/stream returns server-sent events: "progress" while tools
+ * POST /api/chat/stream returns server-sent events: "offer" with the
+ * question of a reviewed answer near the one asked, when there is one,
+ * "progress" while tools
  * run, "found" with what the search with the question found, "draft" with
  * what the model has written so far (no figure no tool returned:
  * AnswerDraft), then "answer" with the same validated contract.
+ * POST /api/chat/reviewed returns the reviewed answer offered, which the
+ * reader took in place of the model's.
  *
  * <p>Both are POST so the question never lands in a URL, an access log or a
  * proxy cache: people describe accidents with plate and register numbers.
@@ -53,6 +63,8 @@ public class ChatController {
                             case "answer" -> e.answer();
                             case "found" -> Map.of("hits", e.hits());
                             case "draft" -> e.draft();
+                            // Not how near: the page offers the question, the reader judges.
+                            case "offer" -> new Offer(e.offer().faqId(), e.offer().question());
                             default -> Map.of("step", e.step());
                         })
                         .event(e.type())
@@ -60,6 +72,26 @@ public class ChatController {
                 .onErrorResume(ChatService.ModelUnavailableException.class,
                         e -> Flux.just(ServerSentEvent.<Object>builder(Map.of("message", UNAVAILABLE))
                                 .event("error").build()));
+    }
+
+    /**
+     * The reviewed answer {@code faqId}, offered with the answer to {@code text}
+     * and taken in its place; 404 when it is not offered for that question
+     * now (retired since, its law changed). Logged as taken (ChatService.taken).
+     */
+    @Operation(operationId = "chatReviewed")
+    @PostMapping(path = "/reviewed", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ApiResponse(responseCode = "200", description = "The reviewed answer",
+            content = @Content(schema = @Schema(implementation = AnswerContract.class)))
+    @ApiResponse(responseCode = "404", description = "Not offered for this question now",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "503", description = "The embedding server or the database does not answer",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public AnswerContract taken(@RequestBody Taken t, HttpServletRequest request) {
+        String question = text(new Question(t == null ? null : t.text()));
+        if (t.faqId() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "faqId is required");
+        return chat.taken(question, t.faqId(), request.getRemoteAddr())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, GONE));
     }
 
     @ExceptionHandler(ChatService.ModelUnavailableException.class)
@@ -71,6 +103,9 @@ public class ChatController {
     private static final String UNAVAILABLE =
             "Үйлчилгээ түр ажиллахгүй байна. Дараа дахин оролдоно уу.";
 
+    static final String GONE =
+            "Энэ хянагдсан хариулт одоогоор өгөгдөхгүй байна. Асуултаа дахин асууна уу.";
+
     private static String text(Question q) {
         String t = q == null || q.text() == null ? "" : q.text().strip();
         if (t.isEmpty() || t.length() > MAX_QUESTION_CHARS) {
@@ -81,4 +116,10 @@ public class ChatController {
     }
 
     public record Question(String text) {}
+
+    /** An "offer" event's data: the reviewed answer's id and its question. */
+    record Offer(long faqId, String question) {}
+
+    /** The question asked, and the reviewed answer offered with its answer that the reader took. */
+    public record Taken(String text, Long faqId) {}
 }

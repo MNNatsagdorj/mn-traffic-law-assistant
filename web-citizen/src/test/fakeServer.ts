@@ -75,6 +75,22 @@ export const REFUSAL: Answer = {
   grounded: false,
 };
 
+/** What /api/chat/reviewed serves: an answer staff wrote and an official approved. */
+export const REVIEWED: Answer = {
+  situationSummary: 'Согтуугаар жолоодсон бол жолоодох эрхийг нэг жилээр хасаж 400 нэгжээр торгоно.',
+  immediateSteps: [], options: [], penalty: null, deadlines: [],
+  citations: [
+    { chunkId: 'zorchil:14.7:p7', lawId: 'zorchil', article: '14.7', part: null,
+      quote: 'согтуурсан үедээ жолоодсон бол', whyRelevant: null },
+  ],
+  confidence: 'HIGH',
+  escalation: null,
+  disclaimer: DISCLAIMER,
+  reviewed: { faqId: 12, question: 'Согтуугаар жолоодоод баригдвал ямар шийтгэл хүлээх вэ?',
+    approvedAt: '2026-12-25T09:00:00+08:00' },
+  grounded: true,
+};
+
 /** Two chapters of the rules, one clause stored as several lines of items. */
 export const RULES: RuleBook = {
   lawId: 'durem',
@@ -175,6 +191,8 @@ export function openStream(signal?: AbortSignal | null) {
     found: (hits: unknown[]) => event('found', { hits }),
     /** The answer's prose so far, as AnswerDraft.Draft. */
     draft: (draft: unknown) => event('draft', draft),
+    /** The question of a reviewed answer near the one asked, as ChatController sends it. */
+    offer: (offer: unknown) => event('offer', offer),
     answer: (answer: Answer) => event('answer', answer),
     error: (message: string) => event('error', { message }),
     /** The server closed the stream. */
@@ -197,6 +215,8 @@ export function fakeServer() {
     /** How the next questions are refused, in order; when empty a question opens a stream. */
     refusals: [] as Refusal[],
     streams: [] as Stream[],
+    /** How the next reviewed answers taken are refused, in order; when empty, REVIEWED. */
+    takeRefusals: [] as Refusal[],
   };
 
   function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -238,6 +258,13 @@ export function fakeServer() {
         ok: true, status: 200, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body: stream.body,
       } as unknown as Response;
     }
+    if (path === '/api/chat/reviewed' && method === 'POST') {
+      if (init.signal?.aborted) throw abortError();
+      const refusal = s.takeRefusals.shift();
+      if (refusal === 'network') throw new TypeError('Failed to fetch');
+      if (refusal) return json(refusal.status, refusal.body, refusal.headers);
+      return json(200, REVIEWED);
+    }
     return json(404, { message: 'no such path' });
   }
 
@@ -246,6 +273,8 @@ export function fakeServer() {
     state: s,
     /** The questions asked, in order. */
     questions: () => s.calls.filter(c => c.path === '/api/chat/stream'),
+    /** The reviewed answers taken, in order. */
+    taken: () => s.calls.filter(c => c.path === '/api/chat/reviewed'),
     /** The stream of the question asked last. */
     stream: () => s.streams.at(-1)!,
   };
