@@ -59,7 +59,10 @@ services:
 
   reranker:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
-    command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
+    # As tei: with the default warm-up batch (16,384 tokens) it is killed for
+    # memory even with 16 GB in the VM. A question and an FAQ wording are short.
+    command: ["--model-id", "BAAI/bge-reranker-v2-m3", "--max-client-batch-size", "32",
+              "--max-batch-tokens", "2048", "--auto-truncate"]
     ports: ["127.0.0.1:8082:80"]
     volumes: [hfcache:/data]
     profiles: ["rerank"]
