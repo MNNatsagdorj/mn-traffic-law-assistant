@@ -123,11 +123,33 @@ class AnswerDraftTest {
 
     @Test
     void aNewRoundStartsAgain() {
-        draft.append("{\"situationSummary\":\"Эхний оролдлого бол");
+        draft.append("{\"situationSummary\":\"Эхний оролдлого 999 төгрөг гэж бол");
+        assertThat(draft.next()).isEmpty();
+        assertThat(draft.held()).isTrue();
+        // What held the first round is not the answer either.
         draft.restart();
+        assertThat(draft.held()).isFalse();
         draft.append("{\"situationSummary\":\"Хоёр дахь удаагийн хариулт энд");
         assertThat(draft.raw()).startsWith("{\"situationSummary\":\"Хоёр");
         assertThat(draft.next()).map(AnswerDraft.Draft::situationSummary).contains("Хоёр дахь удаагийн хариулт");
+    }
+
+    @Test
+    void whatIsSettledIsWhatTheModelHasFinishedWriting() {
+        draft.append("{\"situationSummary\":\"Та согтуугаар жолоодсон.\",\"immediateSteps\":[\"Бүү жолоодоорой.\",\"Шийдвэрээ ав");
+        AnswerContract s = draft.settled();
+        assertThat(s.situationSummary()).isEqualTo("Та согтуугаар жолоодсон.");
+        assertThat(s.immediateSteps()).containsExactly("Бүү жолоодоорой.");
+
+        draft.append("на.\"],\"options\":[{\"labelMn\":\"Төлөх\",\"descriptionMn\":\"Торгуулиа төлнө.\",\"costMn\":\"0 төгрөг\"}");
+        assertThat(draft.settled().immediateSteps()).containsExactly("Бүү жолоодоорой.", "Шийдвэрээ авна.");
+        // An option may still go on until the model is past it.
+        assertThat(draft.settled().options()).isEmpty();
+        draft.append(",{\"labelMn\":\"Гомдол");
+        assertThat(draft.settled().options()).extracting(AnswerContract.Option::costMn).containsExactly("0 төгрөг");
+        draft.append(" гаргах\",\"costMn\":null}],\"citations\":[");
+        assertThat(draft.settled().options()).extracting(AnswerContract.Option::labelMn)
+                .containsExactly("Төлөх", "Гомдол гаргах");
     }
 
     @Test

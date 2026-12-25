@@ -549,6 +549,17 @@ class ChatFlowDbTest {
      * each round of a server's does.
      */
     static void respond(HttpExchange ex, JsonNode req, ObjectNode reply) throws IOException {
+        respond(ex, req, reply, 0, null);
+    }
+
+    /**
+     * As {@link #respond(HttpExchange, JsonNode, ObjectNode)}, with {@code pauseMs}
+     * between two pieces of the content, as a slow server writes, and the
+     * pieces sent counted in {@code sent}. A client that goes away stops the
+     * pieces: the write fails.
+     */
+    static void respond(HttpExchange ex, JsonNode req, ObjectNode reply, long pauseMs,
+                        java.util.concurrent.atomic.AtomicInteger sent) throws IOException {
         if (!req.path("stream").asBoolean(false)) {
             byte[] out = M.writeValueAsBytes(reply);
             ex.getResponseHeaders().add("Content-Type", "application/json");
@@ -571,6 +582,15 @@ class ChatFlowDbTest {
                     if (i == 0) delta.put("role", "assistant");
                     delta.put("content", text.substring(i, Math.min(text.length(), i + PIECE)));
                     chunk(out, id, delta, null);
+                    if (sent != null) sent.incrementAndGet();
+                    if (pauseMs > 0) {
+                        try {
+                            Thread.sleep(pauseMs);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
                 }
             }
             if (message.has("tool_calls")) {

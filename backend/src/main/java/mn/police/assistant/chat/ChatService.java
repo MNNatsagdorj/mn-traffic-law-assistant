@@ -37,6 +37,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -86,6 +87,8 @@ public class ChatService {
            дүн уншихгүй, өөрөө тооцохгүй. Хэрэв calculatePenalty юу ч
            буцаагаагүй бол дүн хэлж чадахгүйгээ хэлнэ. Эцсийн хэмжээг эрх
            бүхий албан тушаалтан, эсхүл шүүх тогтооно гэдгийг үргэлж дурдана.
+           Сонголт зардалгүй, эсвэл зардал нь тодорхойгүй бол costMn-д тоо
+           бичихгүй, null үлдээнэ.
         4. Хугацааг ЗӨВХӨН getDeadlines-аас авна. Асуулт торгуулийн тухай байсан
            ч гомдол гаргах хугацааг үргэлж шалгаж, хэлж өгнө. Хүн хугацаагаа
            алдвал торгууль төлөхөөс ч муу үр дагавартай. Хугацаа тоологдож
@@ -495,6 +498,7 @@ public class ChatService {
         String finish = null;
         long firstWordAt = 0;
         Integer tokens = null;
+        String stoppedFor = null;
         // The model is held for all the rounds of this question: a question
         // in between would push this one's prompt out of the server's cache.
         // Streamed, so the page can show the answer as it is written
@@ -539,15 +543,20 @@ public class ChatService {
                         ledger.step(ToolLedger.Step.WRITING);
                     }
                     long now = System.nanoTime();
-                    if (events != null && now - shownAt >= DRAFT_EVERY_NANOS) {
+                    if (now - shownAt >= DRAFT_EVERY_NANOS) {
                         shownAt = now;
-                        draft.next().ifPresent(d -> send(tell, ChatEvent.draft(d)));
+                        Optional<AnswerDraft.Draft> d = draft.next();
+                        if (events != null) d.ifPresent(x -> send(tell, ChatEvent.draft(x)));
+                        // Refused whatever comes next: the model is stopped,
+                        // and the reader is not kept waiting for its end.
+                        stoppedFor = refusedAlready(draft, question, ledger);
+                        if (stoppedFor != null) break;
                     }
                 }
                 String reason = g.getMetadata() == null ? null : g.getMetadata().getFinishReason();
                 if (reason != null && !reason.isBlank()) finish = reason;
             }
-            if (events != null) draft.next().ifPresent(d -> send(tell, ChatEvent.draft(d)));
+            if (events != null && stoppedFor == null) draft.next().ifPresent(d -> send(tell, ChatEvent.draft(d)));
         } catch (InterruptedException e) {
             // The reader went away while the question waited.
             Thread.currentThread().interrupt();
@@ -562,12 +571,13 @@ public class ChatService {
         // came, the tokens when the server reports them (stream-usage).
         if (firstWordAt != 0) {
             log.info("answer written: {} chars, {} tokens, {} ms from the first word, finish {}", raw.length(),
-                    tokens == null ? "?" : tokens, (System.nanoTime() - firstWordAt) / 1_000_000, finish);
+                    tokens == null ? "?" : tokens, (System.nanoTime() - firstWordAt) / 1_000_000,
+                    stoppedFor != null ? "stopped early" : finish);
         }
         // Cut at max-tokens: refused even when what was written happens to
         // parse, because the part that would have followed is unknown.
-        AnswerValidator.Result r = cutShort(finish)
-                ? AnswerValidator.Result.fail("answer cut at the token limit")
+        AnswerValidator.Result r = stoppedFor != null ? AnswerValidator.Result.fail(stoppedFor)
+                : cutShort(finish) ? AnswerValidator.Result.fail("answer cut at the token limit")
                 : AnswerValidator.validate(answerLimits ? cutBack(parse(raw)) : parse(raw), ledger, question);
         AnswerContract served;
         if (!r.ok()) {
@@ -758,6 +768,21 @@ public class ChatService {
         } catch (RuntimeException ignored) {
             // as ToolLedger.step
         }
+    }
+
+    /**
+     * Why the answer will be refused whatever the model writes next, or null.
+     * Asked once a draft is held (AnswerDraft), of what the model has
+     * finished writing, after the repairs the answer gets (cut back, a copy
+     * of the question or of the rules dropped): a figure in a text the answer
+     * will not keep stops nothing. Only with answer-limits: held to the
+     * schema the server's reply is the answer and nothing follows it, no tool
+     * call and no round after (README item 39). Without it the model may
+     * still call a tool, and what it wrote before is not the answer.
+     */
+    String refusedAlready(AnswerDraft draft, String question, ToolLedger ledger) {
+        if (!answerLimits || !draft.held()) return null;
+        return AnswerValidator.proseProblem(AnswerValidator.withoutCopies(cutBack(draft.settled()), question), ledger);
     }
 
     /** The model stopped because it reached max-tokens, not because it had finished. */

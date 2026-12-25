@@ -56,9 +56,11 @@ public final class AnswerDraft {
         if (text != null) raw.append(text);
     }
 
-    /** A new round of the model's: what it wrote before is not the answer. */
+    /** A new round of the model's: what it wrote before is not the answer, nor what held it. */
     void restart() {
         raw.setLength(0);
+        shown = EMPTY;
+        held = false;
     }
 
     /** Everything the model wrote in this round, as it wrote it. */
@@ -109,6 +111,51 @@ public final class AnswerDraft {
         if (now.equals(shown) || now.blank()) return Optional.empty();
         shown = now;
         return Optional.of(now);
+    }
+
+    /**
+     * The prose the model has finished writing, as an answer of nothing else:
+     * the summary and the steps it has closed, and the options it has gone
+     * past (a later option or a field after the options has begun). Nothing
+     * it writes next changes these, so a check they fail, after the repairs
+     * the answer gets, the answer fails too (ChatService.refusedAlready).
+     */
+    AnswerContract settled() {
+        PartialJson.Result p = PartialJson.parse(raw);
+        JsonNode root = p.root();
+        String summary = closed(root.get("situationSummary"), "/situationSummary", p.open());
+        List<String> steps = new ArrayList<>();
+        JsonNode stepNodes = root.get("immediateSteps");
+        if (stepNodes != null && stepNodes.isArray()) {
+            for (int i = 0; i < stepNodes.size(); i++) {
+                String step = closed(stepNodes.get(i), "/immediateSteps/" + i, p.open());
+                if (step != null) steps.add(step);
+            }
+        }
+        List<AnswerContract.Option> options = new ArrayList<>();
+        JsonNode optionNodes = root.get("options");
+        if (optionNodes != null && optionNodes.isArray()) {
+            boolean past = false;
+            for (var names = root.fieldNames(); names.hasNext(); ) {
+                if (names.next().equals("options")) past = names.hasNext();
+            }
+            int done = past ? optionNodes.size() : optionNodes.size() - 1;
+            for (int i = 0; i < done; i++) {
+                JsonNode o = optionNodes.get(i);
+                if (o == null || !o.isObject()) continue;
+                options.add(new AnswerContract.Option(text(o.get("labelMn")), text(o.get("descriptionMn")),
+                        text(o.get("costMn")), null, List.of()));
+            }
+        }
+        return new AnswerContract(summary, steps, options, null, null, null, null, null, null, null);
+    }
+
+    private static String closed(JsonNode node, String pointer, String open) {
+        return pointer.equals(open) ? null : text(node);
+    }
+
+    private static String text(JsonNode node) {
+        return node != null && node.isTextual() ? node.asText() : null;
     }
 
     /**

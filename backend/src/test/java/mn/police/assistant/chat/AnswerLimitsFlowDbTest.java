@@ -2,6 +2,7 @@ package mn.police.assistant.chat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import mn.police.assistant.chat.AnswerContract.Confidence;
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +45,11 @@ class AnswerLimitsFlowDbTest {
     static final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     /** Turns ChatFlowDbTest's faithful answer into what this test wants written. */
     static volatile UnaryOperator<ObjectNode> written = a -> a;
+    /** Between two streamed pieces of the answer: 0, or a slow server. */
+    static volatile long pauseMs = 0;
+    /** The pieces of the answer sent, and how many it has. */
+    static final AtomicInteger sent = new AtomicInteger();
+    static final AtomicInteger pieces = new AtomicInteger();
     static final HttpServer llm = start();
 
     @DynamicPropertySource
@@ -71,6 +78,9 @@ class AnswerLimitsFlowDbTest {
     void reset() {
         requests.clear();
         written = a -> a;
+        pauseMs = 0;
+        sent.set(0);
+        pieces.set(0);
         when(embeddings.embedQuery(anyString())).thenReturn(ChatFlowDbTest.toLiteral(ChatFlowDbTest.unit()));
     }
 
@@ -114,6 +124,49 @@ class AnswerLimitsFlowDbTest {
         assertThat(a.situationSummary()).endsWith("өмгөөлөгчийн туслалцаа авч болно.");
     }
 
+    @Test
+    void theModelIsStoppedOnceItsAnswerCanOnlyBeRefused() throws InterruptedException {
+        // As the 4B wrote on 2026-12-25, twice: an option's cost of "0
+        // төгрөг", which no tool returned, and after it the sources at length.
+        String tail = "Согтуугаар жолоодсон тохиолдолд хамаарах заалт. ".repeat(60);
+        written = a -> {
+            ((ObjectNode) a.get("options").get(0)).put("costMn", "0 төгрөг");
+            ((ObjectNode) a.get("citations").get(1)).put("whyRelevant", tail);
+            return a;
+        };
+        pauseMs = 20;
+        long started = System.nanoTime();
+        AnswerContract a = chat.answer("Согтуу жолоодсон");
+        long ms = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(a.confidence()).isEqualTo(Confidence.INSUFFICIENT);
+        // Stopped once the model went past the option, not at the end of its
+        // reply: the server saw its reader go away and sent no more.
+        Thread.sleep(300);
+        int sentThen = sent.get();
+        Thread.sleep(300);
+        assertThat(sent.get()).isEqualTo(sentThen);
+        assertThat(sentThen).isLessThan(pieces.get() / 2);
+        assertThat(ms).isLessThan(pieces.get() * pauseMs / 2);
+    }
+
+    @Test
+    void aFigureInATextTheAnswerDropsStopsNothing() {
+        // A step with a tool's name in it is the rules copied out, dropped
+        // from the answer: its figure is not the answer's, and the model goes
+        // on to the end.
+        written = a -> {
+            ((ArrayNode) a.get("immediateSteps")).add("calculatePenalty 0 төгрөг гэж буцаасан.");
+            return a;
+        };
+        pauseMs = 2;
+        AnswerContract a = chat.answer("Согтуу жолоодсон");
+
+        assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
+        assertThat(a.immediateSteps()).noneMatch(s -> s.contains("calculatePenalty"));
+        assertThat(sent.get()).isEqualTo(pieces.get());
+    }
+
     static HttpServer start() {
         try {
             HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -124,9 +177,11 @@ class AnswerLimitsFlowDbTest {
                 JsonNode message = reply.path("choices").path(0).path("message");
                 if (message.path("content").isTextual()) {
                     ObjectNode answer = (ObjectNode) M.readTree(message.get("content").asText());
-                    ((ObjectNode) message).put("content", M.writeValueAsString(written.apply(answer)));
+                    String content = M.writeValueAsString(written.apply(answer));
+                    ((ObjectNode) message).put("content", content);
+                    pieces.set((content.length() + ChatFlowDbTest.PIECE - 1) / ChatFlowDbTest.PIECE);
                 }
-                ChatFlowDbTest.respond(ex, req, reply);
+                ChatFlowDbTest.respond(ex, req, reply, pauseMs, sent);
             });
             s.start();
             return s;

@@ -162,13 +162,25 @@ public final class AnswerValidator {
                 .withReviewed(null);
         if (saysNothing(served)) return Result.fail("the answer only restates the question");
 
-        String prose = proseFigures(served, ledger);
+        String prose = proseProblem(served, ledger);
         if (prose != null) return Result.fail(prose);
-        for (String text : proseFields(served)) {
-            String drift = ScriptGuard.problem(text);
-            if (drift != null) return Result.fail("not Mongolian: " + drift);
-        }
         return new Result(served, null);
+    }
+
+    /**
+     * Why the answer's prose is refused, or null: a figure no tool returned
+     * (proseFigures), else a text not in Mongolian. Of a whole answer here,
+     * and of what the model has finished writing while it writes
+     * (ChatService.refusedAlready).
+     */
+    static String proseProblem(AnswerContract a, ToolLedger ledger) {
+        String figures = proseFigures(a, ledger);
+        if (figures != null) return figures;
+        for (String text : proseFields(a)) {
+            String drift = ScriptGuard.problem(text);
+            if (drift != null) return "not Mongolian: " + drift;
+        }
+        return null;
     }
 
     /**

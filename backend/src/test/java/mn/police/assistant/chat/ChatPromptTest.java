@@ -117,6 +117,11 @@ class ChatPromptTest {
         // The sanctions are the service's to add; the rules no longer ask the model to copy them.
         assertThat(system).contains("та тэдгээрийг JSON-д бичихгүй").contains("үгүй бол null")
                 .doesNotContain("яг хуулж");
+        // An option that costs nothing, or nothing known, has no cost: the 4B
+        // wrote "0 төгрөг", which no tool returns (README item 43). The words
+        // it is not to write are not shown it: it copies an example.
+        assertThat(system).contains("зардал нь тодорхойгүй бол costMn-д тоо").contains("бичихгүй, null үлдээнэ")
+                .doesNotContain("0 төгрөг");
         assertThat(ChatService.systemPrompt(true, false)).doesNotContain("/no_think");
     }
 

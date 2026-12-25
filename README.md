@@ -2003,6 +2003,61 @@ the penalty parser.
       with nothing written not shown, shown at once under reduced motion;
     - the whole suite: 217 tests; the citizen site's: 54.
 
+43. **"0 төгрөг" refused the answer, and the reader waited for the model to
+    finish one that could only be refused.** Twice the 4B wrote an option
+    that costs nothing as "0 төгрөг" (item 42). No tool returns a zero, so
+    the answer was refused, and so it should be: that the option is free is
+    the model's claim. Rule 3 of the system prompt now says that an option
+    with no cost, or none known, has no number in `costMn`: it is left
+    null, and the page shows no cost. It does not quote the words not to
+    write; the 4B copies an example (item 41). "Free" in words was not
+    asked for either: it is as much a claim.
+
+    Once a draft is held, the answer was refused, but only after the model
+    had finished: 86 s and 107 s more of the reader looking at a draft that
+    had stopped. The service now stops the model as soon as the answer can
+    only be refused (`ChatService.refusedAlready`): when a draft is held
+    and what the model has finished writing fails the checks after the
+    repairs the answer gets. What it has finished is the summary and the
+    steps it closed and the options it went past (`AnswerDraft.settled`):
+    nothing it writes next changes them. The repairs are those of the
+    validator: a text at its limit cut back to its last sentence, a copy of
+    the question or of the rules dropped, an option written twice dropped
+    (`AnswerValidator.withoutCopies`). A figure in a text the answer will
+    not keep stops nothing. Leaving the stream closes the request, and the
+    model server stops writing. Only with `answer-limits`: held to the
+    schema the reply is the answer and nothing follows it; on the other
+    profiles the model may still call a tool, and what it wrote before is
+    not the answer. A new round of the model's also clears what held the
+    draft before.
+
+    Asked "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?" again on
+    Ollama, the answer was served, HIGH, after 469 s, with no "0 төгрөг" and
+    no draft held, so the stop was not needed. It is a poor answer: its
+    summary says the same thing twice, its steps make little sense, it
+    cites 14.7 part 5 twice, and its one option says an appeal costs
+    "400,000 төгрөг". That is the fine `calculatePenalty` returned, written
+    as the cost of something else: the validator checks where a figure
+    comes from, not what the text says it is (item 33). The penalty block
+    under it is right (400 units, 400,000 ₮, a year's licence, or 7–30
+    days).
+
+    The writing took 351 s for 1,067 tokens, 3 a second: the model was on
+    the CPU, 0.12 of its 3.5 GiB on the card. The measurements of item 42
+    had made Ollama load it again while other programs on the desktop held
+    the card's memory, and Ollama puts on the card only what is free when
+    it loads. Unloaded (`keep_alive: 0`) and loaded again it had 2.2 GiB
+    there and wrote 12.5 tokens a second. `/api/ps` shows it (`size_vram`).
+
+    Checked:
+    - `AnswerDraftTest`: what is settled, a held round cleared by the next;
+    - `AnswerLimitsFlowDbTest`: a stand-in that writes "0 төгрөг" as a cost
+      and then 3,000 characters more, 20 ms a piece, is stopped after the
+      option (504 characters, 0.4 s) and sends nothing more; a figure in a
+      step with a tool's name in it, which the answer drops, stops nothing;
+    - `ChatPromptTest`: the rule, without the words;
+    - the whole suite: 220 tests.
+
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
 containers started from an older compose file keep their old port bindings
@@ -2025,11 +2080,7 @@ so the licence questions want a reviewed answer; it writes "5 хоног" for a
 window of five working days, which the duration check, comparing numbers,
 lets through (the deadline shown under it says working days). Handed the
 fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
-units, and the answer was refused; asked again with the answer streamed
-(item 42), it wrote "0 төгрөг" for an option that costs nothing, twice,
-and was refused for that. Once a draft is held the answer will be refused,
-but the model goes on writing to its end (86 s and 107 s there) before
-the refusal is shown. A hit that shows several parts gets no
+units, and the answer was refused. A hit that shows several parts gets no
 fine looked up. Some wordings still miss Зөрчлийн тухай хууль
 14.7: "Согтуугаар машин жолоодвол … торгууль" finds 14.6.6 first
 (permitting a drunk driver onto the road), "Архи уучихаад …" no part of
