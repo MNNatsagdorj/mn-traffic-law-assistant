@@ -2241,6 +2241,48 @@ the penalty parser.
     - `ChatFlowDbTest`: the drunk-driving question's search, its law's words
       stubbed as 14.7 part 5;
     - the whole suite.
+47. **An ordinary drunk driver's question found the crime first.**
+    Эрүүгийн хууль 27.10 part 5 is driving drunk, or refusing the test, by
+    "тээврийн хэрэгсэл жолоодох эрхээ хасуулсан хүн", someone whose
+    licence was taken; apart from that it reads like Зөрчлийн тухай хууль
+    14.7 part 5, and after item 46 it came first for 28 of the 52. The
+    first two hits get their fine looked up (`ChatService.FOUND_FINES`),
+    and the fine shown is the first cited provision's (item 41): from 2,700
+    units, for someone who gets 400 under 14.7. Now such a provision comes
+    after the others found unless the question says the licence was taken
+    (хасуулсан, хасагдаад, хураалгасан, хасалттай) or that it is again
+    (дахин, давтан, хоёр дахь, өмнө нь) (`PriorSanction`, in
+    `HybridRetriever.search`). It is not left out: with five hits asked for
+    it is the fifth, and the model still sees it. Its subject, "эрхээ
+    хасуулсан хүн", is in no other chunk.
+
+    Searched as the chat searches, five hits ("cpu"), on the 52:
+
+    | | Before | After |
+    |---|---|---|
+    | 14.7 part 5 first | 12 | 33 |
+    | 27.10 part 5 first | 28 | 0 (second for the two that say so) |
+    | 27.10 part 5 among the five | 47 | 47, the fifth for 45 |
+    | right provision first: 30 to tune on, item 44's third round, the 12 | 11, 1, 2 | 22, 7, 5 |
+    | among the first five | 27, 7, 10 | 27, 7, 10 |
+
+    The benchmark is unchanged (answerable R@1 31, R@5 41; procedural 9,
+    13). The first version kept the order for any form of "хасуул", and
+    three questions asking whether the licence would be taken ("хасуулах
+    уу?", "хэдэн сараар хасуулдаг вэ?") still found the crime first or
+    second: only the past counts now. One of the three is among the 12, so
+    none of the 52 stands apart from this change.
+
+    Not fixed by this: the order is decided by the query searched. The
+    chat searches the question first, but a search the model words itself
+    may drop "хасуулсан" and get the crime fifth. A provision for repeat
+    offenders worded otherwise would not be noticed.
+
+    Checked:
+    - `PriorSanctionTest`: the crime last and the others in order, kept
+      where the question says taken or again, "хасуулах уу?" not counted,
+      and the search putting it last of the hits asked for;
+    - the whole suite.
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -2264,10 +2306,9 @@ short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
 so the licence questions want a reviewed answer. Handed the
 fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
 units, and the answer was refused. A hit that shows several parts gets no
-fine looked up. Asked about drunk driving, the search often puts Эрүүгийн
-хууль 27.10 part 5 (driving drunk after the licence was taken) before
-Зөрчлийн тухай хууль 14.7 part 5, and a question about refusing the breath
-test rarely finds either among the first five (item 46). Some articles that an
+fine looked up. A question about refusing the breath test rarely finds
+Зөрчлийн тухай хууль 14.7 part 5 or Эрүүгийн хууль 27.10 part 5 among the
+first five (item 46). Some articles that an
 amendment inserted are headed on the page without "дугаар зүйл"
 ("11.34.Мөнгөн зээлийн …", "10.14.Аялал жуулчлалын …"), and are read as
 part of the article before them. Their parts are cited as that article's:

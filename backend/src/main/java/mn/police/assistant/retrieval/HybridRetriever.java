@@ -68,8 +68,15 @@ public class HybridRetriever {
      * 17 among the first five; the benchmark the same or better (README item
      * 46). Fused, a provision only the law's words find stays low: refusing
      * the breath test is found little better.
+     *
+     * <p>Of what is found, a provision for someone whose licence was taken
+     * comes last unless the query says it was ({@link PriorSanction}).
      */
     public List<Chunk> search(String query, List<String> lawFilter, int topK) {
+        return PriorSanction.last(found(query, lawFilter, topK), query);
+    }
+
+    private List<Chunk> found(String query, List<String> lawFilter, int topK) {
         List<List<Chunk>> runs = new java.util.ArrayList<>();
         List<Double> weights = new java.util.ArrayList<>();
         runs.add(denseArm(query, lawFilter));
