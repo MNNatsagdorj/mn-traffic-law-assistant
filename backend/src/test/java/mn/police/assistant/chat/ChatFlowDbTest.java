@@ -10,6 +10,7 @@ import mn.police.assistant.chat.AnswerContract.Confidence;
 import mn.police.assistant.faq.FaqService;
 import mn.police.assistant.pii.PiiCipher;
 import mn.police.assistant.retrieval.EmbeddingClient;
+import mn.police.assistant.retrieval.LawWords;
 import mn.police.assistant.tools.LawTools;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -366,6 +367,8 @@ class ChatFlowDbTest {
         // sets a fine, not a deadline.
         String question = "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?";
         when(embeddings.embedQuery(question)).thenReturn(stored("zorchil:14.7:p5"));
+        // Searched in the law's words as well (LawWords), which are 14.7 part 5's.
+        when(embeddings.embedQuery(LawWords.of(question))).thenReturn(stored("zorchil:14.7:p5"));
         chat.answer(question);
         JsonNode first = requests.get(0);
         assertThat(hits(first).get(0).get("chunkId").asText()).isEqualTo("zorchil:14.7:p5");
@@ -379,6 +382,8 @@ class ChatFlowDbTest {
     void theFineOfEachPartTheSearchFoundIsLookedUpBeforeTheModelsTurn() throws IOException {
         String question = "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?";
         when(embeddings.embedQuery(question)).thenReturn(stored("zorchil:14.7:p5"));
+        // Searched in the law's words as well (LawWords), which are 14.7 part 5's.
+        when(embeddings.embedQuery(LawWords.of(question))).thenReturn(stored("zorchil:14.7:p5"));
         chat.answer(question);
         JsonNode first = requests.get(0);
         JsonNode calls = first.get("messages").get(2).get("tool_calls");

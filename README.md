@@ -987,7 +987,10 @@ aren't on comparable scales and the right weight shifts per query. Rank fusion
 avoids the calibration problem. The lexical arm's RRF weight is
 `app.retrieval.lexical-weight`, and it is 0 today: on both synthetic sets
 dense alone ranks best (see "Changes — 2026-12-22", item 6). Exact article
-numbers never needed it — they go to `getArticle`.
+numbers never needed it — they go to `getArticle`. A question that names an
+offence in everyday words ("архи уучихаад", "үлээлгэх") is searched in the
+law's words for it as well, and the two fused the same way (`LawWords`, item
+46).
 
 **Chunks are articles, not token windows.** Хууль are split on `N дугаар зүйл`;
 Замын хөдөлгөөний дүрэм is a Government resolution numbered `12.1.` with no
@@ -2183,6 +2186,61 @@ the penalty parser.
       without the fine as its cost, and is not held;
     - `NumberWordsTest`: each duration's unit;
     - the whole suite.
+46. **Drunk driving asked in everyday words did not find 14.7 part 5.**
+    People write that they had a beer, drank, were asked to blow; the law
+    says "согтуурсан, мансуурсан үедээ тээврийн хэрэгсэл жолоодсон" and
+    "шалгуулахаас зайлсхийсэн". Searched as typed, «Согтуугаар машин
+    жолоодвол ямар торгууль ногдох вэ?» found 14.6 part 6 first (permitting
+    a drunk driver onto the road) and 14.7 part 5 14th, and the phone
+    question found 14.7 part 22 7th. A question that names an offence in
+    everyday words is now searched in the law's words for it as well, and
+    the two lists fused as the lexical arm would be (RRF, same weight;
+    `LawWords`, `HybridRetriever.search`). An offence word starts the second
+    search (drink, drugs, the breath test, the phone); "машин" and
+    "үнэмлэх" only join one, since "тээврийн хэрэгсэл" alone finds nothing
+    in particular and most questions have it.
+
+    Where the drunk-driving provision came (14.7 part 5; 14.7 part 22 for
+    the phone; Эрүүгийн хууль 27.10 part 5 counted as well for three
+    questions: court, a second time, a licence already taken):
+
+    | Questions | Among the first five, before | After | First, before | After |
+    |---|---|---|---|---|
+    | 30 to tune on: item 44's paraphrases of its first two rounds, the wordings above, q003, q033, q012 | 22 | 27 | 7 | 11 |
+    | item 44's third round, 10 | 6 | 7 | 1 | 1 |
+    | 12 written before any change | 6 | 10 | 2 | 2 |
+
+    The benchmark, by article, searched as the chat searches (Latin letters
+    spelled, a capital first): 55 answerable questions, R@1 30 and 31, R@5
+    41 and 41; 16 procedural, R@1 9 and 9, R@5 12 and 13. Seven and one of
+    them name an offence.
+
+    The law's words for drink are 14.7 part 5.1's, with the driving. The
+    first version had "согтуурсан үедээ" alone, and it put Эрүүгийн хууль
+    16.2 (getting a child to drink), 6.4 and Зөрчлийн тухай хууль 5.1
+    (drinking in public) among the first five for 21, 12 and 14 of the 52;
+    with the driving, 5, 1 and 0. That change was made after the last two
+    sets' results had been read, so they no longer stand apart from it.
+
+    Not fixed by this: Эрүүгийн хууль 27.10 part 5 (driving drunk after the
+    licence was taken) is written almost as 14.7 part 5 is, under the same
+    heading, and comes first for more of the 52 now, 28 against 18; both are
+    among the first five for 44 (36 before), and the model is shown both.
+    Which fine is shown is that of the provision the answer cites first
+    (item 41). Refusing the breath test is still found
+    late or not at all (14th, beyond the 20th, 16th, 10th): fused, a
+    provision only the law's words find comes after those both lists have.
+    A question about a phone that is not at the wheel ("утсаар мэдэгдэх")
+    is searched for 14.7 part 22 as well.
+
+    Checked:
+    - `LawWordsTest`: the offences, a context word alone, the particle
+      "уу" not drink;
+    - `HybridRetrieverTest`: what both searches found comes first, and a
+      question that names no offence is searched once;
+    - `ChatFlowDbTest`: the drunk-driving question's search, its law's words
+      stubbed as 14.7 part 5;
+    - the whole suite.
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
@@ -2206,10 +2264,10 @@ short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
 so the licence questions want a reviewed answer. Handed the
 fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
 units, and the answer was refused. A hit that shows several parts gets no
-fine looked up. Some wordings still miss Зөрчлийн тухай хууль
-14.7: "Согтуугаар машин жолоодвол … торгууль" finds 14.6.6 first
-(permitting a drunk driver onto the road), "Архи уучихаад …" no part of
-14.7, and the phone question finds 14.7 7th, not 2nd. Some articles that an
+fine looked up. Asked about drunk driving, the search often puts Эрүүгийн
+хууль 27.10 part 5 (driving drunk after the licence was taken) before
+Зөрчлийн тухай хууль 14.7 part 5, and a question about refusing the breath
+test rarely finds either among the first five (item 46). Some articles that an
 amendment inserted are headed on the page without "дугаар зүйл"
 ("11.34.Мөнгөн зээлийн …", "10.14.Аялал жуулчлалын …"), and are read as
 part of the article before them. Their parts are cited as that article's:

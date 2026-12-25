@@ -25,8 +25,10 @@ import java.util.Map;
  * changes per query. Rank fusion sidesteps the calibration problem entirely.
  *
  * <p>As configured by default (app.retrieval.lexical-weight=0) search is
- * dense-only: see {@link #lexicalWeight}. Exact article lookups never go
- * through here; they use {@link #getArticle}.
+ * dense-only: see {@link #lexicalWeight}. A question that names an offence
+ * in everyday words is searched in the law's words for it as well, and the
+ * two fused ({@link #search}, {@link LawWords}). Exact article lookups never
+ * go through here; they use {@link #getArticle}.
  */
 @Component
 public class HybridRetriever {
@@ -57,11 +59,32 @@ public class HybridRetriever {
         this(chunks, embeddings, 0.0);
     }
 
+    /**
+     * The query's nearest chunks; when it names an offence in everyday words,
+     * fused with those of the law's words for it ({@link LawWords}), at the
+     * same weight. On 30 wordings of drunk driving and the phone at the
+     * wheel, the provision was among the first five for 22 searched as typed
+     * and 27 fused, first for 7 and 11; on 22 written apart from them, 12 and
+     * 17 among the first five; the benchmark the same or better (README item
+     * 46). Fused, a provision only the law's words find stays low: refusing
+     * the breath test is found little better.
+     */
     public List<Chunk> search(String query, List<String> lawFilter, int topK) {
-        List<Chunk> dense = denseArm(query, lawFilter);
-        if (lexicalWeight <= 0) return dense.stream().limit(topK).toList();
-        List<Chunk> lexical = lexicalArm(query, lawFilter);
-        return fuse(List.of(dense, lexical), new double[]{1.0, lexicalWeight}, topK);
+        List<List<Chunk>> runs = new java.util.ArrayList<>();
+        List<Double> weights = new java.util.ArrayList<>();
+        runs.add(denseArm(query, lawFilter));
+        weights.add(1.0);
+        String inLawWords = LawWords.of(query);
+        if (inLawWords != null) {
+            runs.add(denseArm(inLawWords, lawFilter));
+            weights.add(1.0);
+        }
+        if (lexicalWeight > 0) {
+            runs.add(lexicalArm(query, lawFilter));
+            weights.add(lexicalWeight);
+        }
+        if (runs.size() == 1) return runs.get(0).stream().limit(topK).toList();
+        return fuse(runs, weights.stream().mapToDouble(Double::doubleValue).toArray(), topK);
     }
 
     /** Exact lookup by article number. No embeddings — a citation must resolve

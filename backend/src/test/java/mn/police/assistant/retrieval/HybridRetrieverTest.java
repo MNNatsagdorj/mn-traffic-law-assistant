@@ -5,6 +5,13 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class HybridRetrieverTest {
 
@@ -28,6 +35,26 @@ class HybridRetrieverTest {
         var c = chunk("c");
         List<Chunk> fused = HybridRetriever.fuse(List.of(List.of(a, b), List.of(b, c)), 3);
         assertThat(fused).extracting(Chunk::chunkId).containsExactly("b", "a", "c");
+    }
+
+    @Test
+    void anOffenceInEverydayWordsIsSearchedInTheLawsWordsAsWellAndFused() {
+        var chunks = mock(ChunkRepository.class);
+        var embeddings = mock(EmbeddingClient.class);
+        String asked = "Архи уучихаад жолоодвол яах вэ?";
+        when(embeddings.embedQuery(asked)).thenReturn("[1]");
+        when(embeddings.embedQuery(LawWords.of(asked))).thenReturn("[2]");
+        when(chunks.nearest(eq("[1]"), any(), anyInt())).thenReturn(List.of(chunk("a"), chunk("b")));
+        when(chunks.nearest(eq("[2]"), any(), anyInt())).thenReturn(List.of(chunk("b"), chunk("p5")));
+        var r = new HybridRetriever(chunks, embeddings);
+
+        // Found by both first, then by one of them.
+        assertThat(r.search(asked, null, 3)).extracting(Chunk::chunkId).containsExactly("b", "a", "p5");
+
+        // A question that names no offence is searched once, as typed.
+        when(embeddings.embedQuery("Хурдны хязгаар хэд вэ?")).thenReturn("[1]");
+        assertThat(r.search("Хурдны хязгаар хэд вэ?", null, 3)).extracting(Chunk::chunkId).containsExactly("a", "b");
+        verify(embeddings, times(1)).embedQuery(LawWords.of(asked));
     }
 
     @Test
