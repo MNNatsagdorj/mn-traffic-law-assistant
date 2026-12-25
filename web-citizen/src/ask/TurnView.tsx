@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertIcon, CheckIcon, ShieldIcon, SpinnerIcon, StopIcon } from '../ui/icons';
 import { AnswerCard, grounded } from './AnswerCard';
 import { useAsk, type Turn } from './AskContext';
+import { DraftView } from './DraftView';
 import { FoundList } from './FoundList';
 
 /** Seconds since {@code since}, ticking while mounted. */
@@ -109,8 +110,10 @@ export function TurnView({ turn }: { turn: Turn }) {
 }
 
 /**
- * While the backend works. The steps are its own reports; the answer's text
- * is never shown before it has been checked, so there is nothing to stream.
+ * While the backend works. The steps are its own reports. Once the model
+ * writes, its text so far takes the steps' place, under the step it is at:
+ * the backend sends it without any figure it has not checked, and the
+ * checked answer then takes this card's place.
  */
 function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
   const seconds = useElapsed(turn.startedAt);
@@ -128,21 +131,31 @@ function Working({ turn, onStop }: { turn: Turn; onStop: () => void }) {
           </span>
           <span className="text-[13px] font-semibold text-muted">Замын Хууль · Хариулт бэлтгэж байна</span>
         </div>
-        <ol className="space-y-1.5">
-          {steps.map((step, i) => {
-            const current = i === steps.length - 1;
-            return (
-              <li key={i} className={(i >= known ? 'step-enter ' : '') + 'flex items-center gap-2 text-[15px] '
-                + (current ? 'text-ink' : 'text-muted')}>
-                {current
-                  ? <SpinnerIcon className="w-3.5 h-3.5 text-accent shrink-0" />
-                  : <CheckIcon className={'w-3.5 h-3.5 text-success shrink-0' + (i >= known - 1 ? ' swap-in' : '')} />}
-                <span>{step}</span>
-              </li>
-            );
-          })}
-        </ol>
-        {seconds >= 20 && (
+        {turn.draft ? (
+          <>
+            <p className="step-enter flex items-center gap-2 text-[14px] text-muted">
+              <SpinnerIcon className="w-3.5 h-3.5 text-accent shrink-0" />
+              <span>{steps.at(-1)}</span>
+            </p>
+            <DraftView draft={turn.draft} />
+          </>
+        ) : (
+          <ol className="space-y-1.5">
+            {steps.map((step, i) => {
+              const current = i === steps.length - 1;
+              return (
+                <li key={i} className={(i >= known ? 'step-enter ' : '') + 'flex items-center gap-2 text-[15px] '
+                  + (current ? 'text-ink' : 'text-muted')}>
+                  {current
+                    ? <SpinnerIcon className="w-3.5 h-3.5 text-accent shrink-0" />
+                    : <CheckIcon className={'w-3.5 h-3.5 text-success shrink-0' + (i >= known - 1 ? ' swap-in' : '')} />}
+                  <span>{step}</span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {seconds >= 20 && !turn.draft && (
           <p className={'text-[14px] text-muted leading-[1.5]' + (waitedAtMount ? '' : ' step-enter')}>
             Хариултыг хуулийн заалттай тулган шалгадаг тул хэдэн минут болж магадгүй.
           </p>

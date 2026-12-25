@@ -357,8 +357,12 @@ cd web-citizen && npm install && npm run dev
 ```
 
 The page posts to `/api/chat/stream` and shows the backend's progress steps
-while it waits; nothing of the answer appears before the one validated
-`answer` event. What the backend's search with the question found comes
+while it waits. Once the model writes, its summary, steps and options so far
+take the steps' place, typed out with a caret at their end, under a line
+saying figures and deadlines are shown once checked (item 42). They hold no
+figure the backend has not checked, and the penalty, deadlines and sources
+come only with the one validated `answer` event, which takes their place.
+What the backend's search with the question found comes
 within seconds, and the page shows it under the steps as «Хайлтаар олдсон
 заалтууд»: each provision's label, its first lines, and its text and
 legalinfo.mn link when opened, with a line saying it is a search and not an
@@ -611,7 +615,8 @@ its smaller search results and sampling; it points the backend at Ollama,
 names the model, turns thinking off with `reasoning_effort: none` (Ollama's
 template ignores Qwen3's `/no_think`; `think: false` did not stop it either),
 holds the model to the answer's schema with a limit on every text and list
-(`app.llm.answer-limits`, item 39) and allows an answer 2,048 tokens.
+(`app.llm.answer-limits`, item 39) and allows an answer 3,072 tokens (item
+42).
 
 **Measured, 2026-12-24.** Ollama found 3.2 GB of the card free beside the
 desktop and put 58% of the model on it, 42% on the CPU. The model writes
@@ -769,12 +774,17 @@ The citizen site consumes `POST /api/chat/stream` with `{"text": "..."}`:
 run; one `found` event (`{"hits": [{chunkId, lawId, article, citation, text,
 lastAmendedYear}]}`) with what the search with the question found, the law's
 own text cut as the model gets it, right after that search and before the
-model's first word; then one `answer` event with the validated
-`AnswerContract`, or an `error` event (`{"message": ...}`) when the model
-server is down. A client that shows `found` must say it is a search and not
-an answer, as the site does. It never
-streams model tokens: they are unvalidated, and an amount shown and then
-withdrawn has still been read. `POST /api/chat` returns the same contract in
+model's first word; `draft` events (`{"situationSummary", "immediateSteps",
+"options": [{labelMn, descriptionMn, costMn}]}`), each all of the prose
+written so far, at most one every 200 ms; then one `answer` event with the
+validated `AnswerContract`, or an `error` event (`{"message": ...}`) when the
+model server is down. A client that shows `found` must say it is a search and
+not an answer, as the site does, and one that shows a draft must replace it
+with the answer and say figures are shown once checked. A draft is not the
+model's raw tokens: a number is held back until the two words after it are
+written, every text is checked as the answer's are, and at the first figure
+no tool returned the drafts stop, so that figure is never shown, not even
+for a moment (item 42). `POST /api/chat` returns the same contract in
 one response; there a 503 means the model server is down, not "no answer".
 Any other client must show what the site shows: `citations[]` linking to
 legalinfo.mn, `penalty` as its own block (headed «Тооцоолсон шийтгэлийн
@@ -1201,7 +1211,8 @@ answer a citizen could have been given.
    checked against the `ToolLedger`, as described under "Fine amounts never
    come from the model".
 3. **`/api/chat/stream` bypassed validation.** It streamed raw model tokens.
-   It now streams tool progress and then the one validated answer.
+   It now streams tool progress and then the one validated answer (and,
+   since item 42, drafts held to the same checks).
 4. **`getDeadlines` without a law filter answered appeals with the civil
    procedure code** (3-day court appeal windows) and sorted by `value` without
    the unit. It now defaults to the traffic laws, sorts by days with working
@@ -1903,6 +1914,95 @@ the penalty parser.
       licence or 7–30 days, at most two, each call with its result;
     - the whole suite: 203 tests.
 
+42. **Answers were served cut, and nothing of one showed for minutes: the
+    answer is now shown as it is written.** On Ollama the 4B wrote up to the
+    limits of item 39, and a text stopped at its limit was cut back to its
+    last word when its last sentence ended before half the limit: a step
+    ending "…14.11 дугаар зүйлийн 4…" was served. Two changes.
+
+    The limits are higher: the summary 500 characters, a step 220, an
+    option's description 240, its cost 160 (were 300, 140, 160, 100). The
+    longest answer they allow is some 3,700 characters of prose and ids,
+    about 2,400 tokens of this Mongolian, so `max-tokens` on the profile
+    "ollama" is 3,072 (was 2,048). A text stopped at its limit is cut back
+    to its last sentence wherever that ends, and only a text with no
+    sentence end is cut at its last word, with "…" (`ChatService.cutBack`).
+
+    The answer is streamed. The service reads the model's reply as it comes
+    (`ChatClient.stream()`, the tools still run inside it) and sends a
+    `draft` event at most every 200 ms: the summary, steps and options
+    written so far, read from the unfinished JSON (`PartialJson`). What is
+    shown is held to what the answer is held to (`AnswerDraft`):
+    - a text being written is shown to its last whole word;
+    - a number, and a run of numbers, is held back until two words follow
+      it: the unit decides what it is ("400 нэгж" is the fine, "400 төгрөг"
+      is not);
+    - each text shown is checked as the validator checks the answer's, the
+      amounts and durations against what the tools returned
+      (`AnswerValidator.Figures`) and the script (`ScriptGuard`);
+    - at the first text that fails, no draft follows. The answer will be
+      refused, and the refusal takes the draft's place.
+
+    The penalty, the deadlines and the sources are not in a draft: they
+    come with the validated answer, which takes the draft's place as
+    before. Cut at the token limit, the answer is refused as before. A new
+    progress step, «Хариултыг бичиж байна», comes with the first word. The
+    citizen site types the draft out at an even pace, with a caret at its
+    end, under the step the backend is at, and says figures and deadlines
+    are shown once checked (`DraftView`); under reduced motion the text is
+    there at once. Тусламж no longer says an answer is shown only once
+    checked.
+
+    Asked "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?" on Ollama
+    (temperature 0.7, so each run is a draw):
+
+    | Run | First text shown | Drafts | Answer | Result |
+    |---|---|---|---|---|
+    | item 41, not streamed | with the answer | none | 172 s | refused: "400 төгрөг" |
+    | streamed, 1 | 62 s | to 282 s, 397 characters | 368 s | refused: "0 төгрөг" |
+    | streamed, 2 | 60 s | to 109 s, 472 characters | 216 s, 909 tokens in 157 s | refused: "0 төгрөг" |
+
+    Both drafts showed «400,000 төгрөг» as the cost of paying the fine,
+    which `calculatePenalty` returned, and stopped at an option whose cost
+    was "0 төгрөг": no tool returns a zero, so the answer was refused as
+    the draft foresaw. The model then went on writing for 86 s and 107 s
+    (the deadlines and the sources) before the refusal took the draft's
+    place.
+
+    The writing is slow because of the prompt, not the stream. Measured
+    at temperature 0 with this item's schema, 300 or 400 tokens:
+
+    | Prompt | Streamed | Not streamed |
+    |---|---|---|
+    | 50–88 tokens | 10.8 tokens a second | 11.8 |
+    | 6,005 tokens of 14.7 and 27.10, the same each time | 6.9–8.9 | 8.0–8.7 |
+
+    The schema's new limits cost some 8% (11.8 tokens a second against
+    12.9 with item 39's, short prompt). Another program used 27–43% of the
+    card while Ollama was idle. The backend now logs, after each answer,
+    its length in characters and tokens and how long it took from the first
+    word ("answer written"; `stream-usage` on the profile "ollama"), counts
+    only.
+
+    Checked:
+    - `PartialJsonTest`: an unfinished string named, a key, number or
+      escape cut off left out, nothing before the object;
+    - `AnswerDraftTest`: a word being written, a figure held until its
+      unit, digits and number-words alike, a figure no tool returned
+      holding the draft, a large number in a cost, a reasoning block before
+      the JSON, a new round;
+    - `ChatPromptTest`: a text cut back to an early sentence, the new
+      limits;
+    - `ChatFlowDbTest`: the stand-in model streams its reply in pieces; the
+      drafts grow and the validated answer follows them; a figure no tool
+      returned is in no draft; the HTTP stream carries `draft` events
+      before the answer;
+    - `AnswerLimitsFlowDbTest`: a summary past 500 characters served cut
+      back to its last sentence;
+    - the citizen site: a draft typed out and replaced by the answer, one
+      with nothing written not shown, shown at once under reduced motion;
+    - the whole suite: 217 tests; the citizen site's: 54.
+
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
 containers started from an older compose file keep their old port bindings
@@ -1925,7 +2025,11 @@ so the licence questions want a reviewed answer; it writes "5 хоног" for a
 window of five working days, which the duration check, comparing numbers,
 lets through (the deadline shown under it says working days). Handed the
 fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
-units, and the answer was refused. A hit that shows several parts gets no
+units, and the answer was refused; asked again with the answer streamed
+(item 42), it wrote "0 төгрөг" for an option that costs nothing, twice,
+and was refused for that. Once a draft is held the answer will be refused,
+but the model goes on writing to its end (86 s and 107 s there) before
+the refusal is shown. A hit that shows several parts gets no
 fine looked up. Some wordings still miss Зөрчлийн тухай хууль
 14.7: "Согтуугаар машин жолоодвол … торгууль" finds 14.6.6 first
 (permitting a drunk driver onto the road), "Архи уучихаад …" no part of

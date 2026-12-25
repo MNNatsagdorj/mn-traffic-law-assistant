@@ -78,6 +78,57 @@ describe('asking', () => {
     expect(screen.getByLabelText('Асуулт')).toHaveAttribute('placeholder', 'Өөр асуулт байна уу?');
   });
 
+  it('types out the answer as the model writes it, and puts the checked answer in its place', async () => {
+    const user = userEvent.setup();
+    open();
+    await askFirst(user);
+    await act(async () => server.stream().progress('Хууль тогтоомжоос хайж байна'));
+    await act(async () => server.stream().progress('Хариултыг бичиж байна'));
+    // What the backend sends is all of it so far; one with nothing written is not shown.
+    await act(async () => server.stream().draft({ situationSummary: ' ', immediateSteps: [], options: [] }));
+    expect(screen.queryByTestId('draft')).toBeNull();
+    await act(async () => server.stream().draft({ situationSummary: 'Согтуугаар жолоодсон нь', immediateSteps: [], options: [] }));
+
+    const draft = await screen.findByTestId('draft');
+    // Typed out, not set down at once.
+    expect(draft).not.toHaveTextContent('Согтуугаар жолоодсон нь');
+    await waitFor(() => expect(draft).toHaveTextContent('Согтуугаар жолоодсон нь'));
+    expect(draft).toHaveAttribute('aria-busy', 'true');
+    expect(draft).toHaveTextContent('Тоо, хугацааг хуулийн заалттай тулгаж шалгасны дараа харуулна');
+    // Under the step it is at; the steps done give it their place.
+    expect(screen.getByText('Хариултыг бичиж байна')).toBeInTheDocument();
+    expect(screen.queryByText('Асуултыг хүлээн авлаа')).toBeNull();
+
+    await act(async () => server.stream().draft({
+      situationSummary: 'Согтуугаар жолоодсон нь зөрчил болно.',
+      immediateSteps: ['Шийтгэлийн хуудсаа авна.'],
+      options: [{ labelMn: 'Гомдол гаргах', descriptionMn: null, costMn: null }, { labelMn: ' ' }],
+    }));
+    // The typing goes on to where the model is, the caret at its end.
+    await waitFor(() => expect(within(draft).getByText('Гомдол гаргах')).toBeInTheDocument(), { timeout: 3000 });
+    expect(draft).toHaveTextContent('Согтуугаар жолоодсон нь зөрчил болно.');
+    expect(within(draft).getByRole('heading', { name: 'Одоо хийх зүйл' })).toBeInTheDocument();
+    expect(within(draft).getByText('Шийтгэлийн хуудсаа авна.')).toBeInTheDocument();
+    expect(within(draft).getAllByRole('listitem')).toHaveLength(2);
+    expect(draft.querySelectorAll('.caret')).toHaveLength(1);
+    expect(within(draft).getByText('Гомдол гаргах').querySelector('.caret')).not.toBeNull();
+    expect(screen.queryByTestId('answer')).toBeNull();
+
+    const card = await answerWith(ANSWER);
+    expect(card).toHaveTextContent(ANSWER.situationSummary!);
+    expect(screen.queryByTestId('draft')).toBeNull();
+  });
+
+  it('shows a draft whole at once under reduced motion', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), addEventListener() {}, removeEventListener() {} }));
+    const user = userEvent.setup();
+    open();
+    await askFirst(user);
+    await act(async () => server.stream().draft({ situationSummary: 'Согтуугаар жолоодсон нь зөрчил болно.', immediateSteps: [], options: [] }));
+    const draft = await screen.findByTestId('draft');
+    expect(draft).toHaveTextContent('Согтуугаар жолоодсон нь зөрчил болно.');
+  });
+
   it('shows the place of a question waiting its turn as one line that counts down', async () => {
     const user = userEvent.setup();
     open();

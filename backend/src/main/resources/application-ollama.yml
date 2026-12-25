@@ -15,9 +15,10 @@
 # for each text and a largest count for each list (ChatService.limitedSchema)
 # and cannot write past them. The 4B copied whole provisions into its
 # options and steps until it was cut at the token limit and refused (README
-# item 39); held to the schema, every answer ends, at about 1,800 tokens at
-# the most. max-tokens is above that: at about 14 tokens a second, some two
-# and a half minutes for the longest answer the schema allows.
+# item 39); held to the schema, every answer ends, at about 2,400 tokens at
+# the most (README item 42). max-tokens is above that: at about 14 tokens a
+# second, some three minutes for the longest answer the schema allows, read
+# on the page as it is written.
 spring:
   ai:
     openai:
@@ -26,7 +27,10 @@ spring:
         options:
           model: traffic-qwen3-4b
           reasoning-effort: none
-          max-tokens: 2048
+          max-tokens: 3072
+          # The stream's last chunk then says how many tokens the answer took,
+          # logged with how long it took ("answer written").
+          stream-usage: true
 
 app:
   llm:

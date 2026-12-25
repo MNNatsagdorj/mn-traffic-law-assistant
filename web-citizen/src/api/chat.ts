@@ -37,6 +37,25 @@ export interface Hit {
   lastAmendedYear: number | null;
 }
 
+/**
+ * The answer's prose as the model writes it (AnswerDraft.Draft): the stream's
+ * "draft" event, each one all of it so far. Shown while it is written; the
+ * validated answer takes its place. It holds no figure the tools did not
+ * return: the backend holds a number back until its unit is written and
+ * checked, and stops the draft where one fails. Typed here by hand, as Hit is.
+ */
+export interface Draft {
+  situationSummary: string | null;
+  immediateSteps: string[];
+  options: DraftOption[];
+}
+
+export interface DraftOption {
+  labelMn: string | null;
+  descriptionMn: string | null;
+  costMn: string | null;
+}
+
 /** ChatController.MAX_QUESTION_CHARS: both count UTF-16 units. */
 export const MAX_QUESTION_CHARS = 2000;
 
@@ -112,18 +131,39 @@ function hits(json: string): Hit[] {
   }
 }
 
+const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
+
+/** The prose of a "draft" event; null when it holds none. */
+function draft(json: string): Draft | null {
+  try {
+    const d = JSON.parse(json) as Record<string, unknown> | null;
+    if (!d || typeof d !== 'object') return null;
+    const steps = Array.isArray(d.immediateSteps) ? d.immediateSteps.map(textOrNull).filter((s): s is string => s !== null) : [];
+    const options = (Array.isArray(d.options) ? d.options : [])
+      .filter((o): o is Record<string, unknown> => typeof o === 'object' && o !== null)
+      .map(o => ({ labelMn: textOrNull(o.labelMn), descriptionMn: textOrNull(o.descriptionMn), costMn: textOrNull(o.costMn) }))
+      .filter(o => o.labelMn || o.descriptionMn || o.costMn);
+    const summary = textOrNull(d.situationSummary);
+    if (!summary && steps.length === 0 && options.length === 0) return null;
+    return { situationSummary: summary, immediateSteps: steps, options };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Asks one question. {@code onStep} is called with what the backend is doing
- * ("Хууль тогтоомжоос хайж байна") while it works, and {@code onFound} with
- * the provisions its search with the question found, before the answer
- * exists; the promise resolves with the one validated answer. The backend
- * never streams the answer's text: an amount shown and then withdrawn has
- * still been read.
+ * ("Хууль тогтоомжоос хайж байна") while it works, {@code onFound} with the
+ * provisions its search with the question found, and {@code onDraft} with the
+ * answer's prose as the model writes it, before the answer exists; the
+ * promise resolves with the one validated answer, which takes the draft's
+ * place. A draft holds no figure the backend has not checked: an amount shown
+ * and then withdrawn has still been read.
  *
  * @throws AskError when no answer came; the abort error when {@code signal} fired
  */
 export async function ask(text: string, onStep: (step: string) => void, signal?: AbortSignal,
-                          onFound?: (found: Hit[]) => void): Promise<Answer> {
+                          onFound?: (found: Hit[]) => void, onDraft?: (draft: Draft) => void): Promise<Answer> {
   let r: Response;
   try {
     r = await fetch('/api/chat/stream', {
@@ -149,6 +189,9 @@ export async function ask(text: string, onStep: (step: string) => void, signal?:
       } else if (e.event === 'found') {
         const found = hits(e.data);
         if (found.length > 0) onFound?.(found);
+      } else if (e.event === 'draft') {
+        const written = draft(e.data);
+        if (written) onDraft?.(written);
       } else if (e.event === 'answer') {
         try {
           found = JSON.parse(e.data) as Answer;

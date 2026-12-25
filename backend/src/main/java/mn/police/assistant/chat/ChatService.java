@@ -17,6 +17,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -32,11 +33,13 @@ import reactor.core.scheduler.Schedulers;
 
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 @Service
 public class ChatService {
@@ -279,16 +282,21 @@ public class ChatService {
      * the token limit (README item 39). A chunk id is at most 26 characters
      * in the corpus, a part 8.
      *
-     * At most 300 + 4 × 140 + 3 × (60 + 160 + 100 + 2 × 40) + 3 × (40 + 16
-     * + 120) + 160 = 2,748 characters of text, some 3,200 with the JSON
-     * around it: about 1,800 tokens at the 1.8 characters a token measured
-     * for this Mongolian, under the 2,048 the profile "ollama" allows.
+     * Raised from 300, 140, 160 and 100 (summary, step, description, cost):
+     * the 4B ran past those, and a text stopped mid-sentence was served cut
+     * (README item 42). The answer is streamed now, so a longer one is read
+     * while it is written.
+     *
+     * At most 500 + 4 × 220 + 3 × (60 + 240 + 160 + 2 × 40) + 3 × (40 + 16
+     * + 120) + 160 = 3,688 characters of text, some 4,300 with the JSON
+     * around it: about 2,400 tokens at the 1.8 characters a token measured
+     * for this Mongolian, under the 3,072 the profile "ollama" allows.
      */
-    static final int SUMMARY_CHARS = 300;
-    static final int STEP_CHARS = 140;
+    static final int SUMMARY_CHARS = 500;
+    static final int STEP_CHARS = 220;
     static final int LABEL_CHARS = 60;
-    static final int DESCRIPTION_CHARS = 160;
-    static final int COST_CHARS = 100;
+    static final int DESCRIPTION_CHARS = 240;
+    static final int COST_CHARS = 160;
     static final int ESCALATION_CHARS = 160;
     static final int ID_CHARS = 40;
     static final int PART_CHARS = 16;
@@ -340,7 +348,7 @@ public class ChatService {
 
     /**
      * The answer with each text the server stopped at its limit cut back
-     * ({@link #cutBack}): to its last sentence, else its last word.
+     * ({@link #cutBack}): to its last full sentence, else its last word.
      */
     static AnswerContract cutBack(AnswerContract a) {
         if (a == null) return null;
@@ -362,8 +370,10 @@ public class ChatService {
 
     /**
      * A text of {@code limit} characters or more, which the server stopped
-     * mid-word, to its last full sentence when that is past half of it,
-     * else to its last word and "…". Shorter texts, as they are.
+     * mid-word, to its last full sentence, else, when it has none, to its
+     * last word and "…". Shorter texts, as they are. It was cut at a word
+     * whenever the last sentence ended before half the limit, and a step
+     * ending "…14.11 дугаар зүйлийн 4…" was served (2026-12-25).
      */
     static String cutBack(String text, int limit) {
         if (text == null || text.length() < limit) return text;
@@ -373,7 +383,7 @@ public class ChatService {
             char c = text.charAt(i);
             if ((c == '.' || c == '!' || c == '?') && Character.isWhitespace(text.charAt(i + 1))) sentence = i;
         }
-        if (sentence >= limit / 2) return text.substring(0, sentence + 1);
+        if (sentence >= 0) return text.substring(0, sentence + 1);
         int word = text.lastIndexOf(' ');
         String kept = word > 0 ? text.substring(0, word) : text;
         return kept.replaceAll("[\\s,;:–—-]+$", "") + "…";
@@ -481,19 +491,63 @@ public class ChatService {
         // the answer is written.
         List<Message> conversation = conversation(question, ledger,
                 hits -> send(tell, ChatEvent.found(hits)));
-        ChatResponse response;
+        AnswerDraft draft = new AnswerDraft(ledger);
+        String finish = null;
+        long firstWordAt = 0;
+        Integer tokens = null;
         // The model is held for all the rounds of this question: a question
         // in between would push this one's prompt out of the server's cache.
+        // Streamed, so the page can show the answer as it is written
+        // (AnswerDraft); closing the stream, when the reader goes away, ends
+        // the model's request with it.
         try (ModelGate.Turn turn = gate.enter(
-                ahead -> send(tell, ChatEvent.progress(WAITING.formatted(ahead))))) {
-            // The question as a message, not through a template parameter: it
-            // is user input, and a user's "{" must never reach the template
-            // renderer. The format is in the system prompt.
-            response = client.prompt()
-                    .messages(conversation)
-                    .toolContext(Map.of(ToolLedger.KEY, ledger))
-                    .call()
-                    .chatResponse();
+                ahead -> send(tell, ChatEvent.progress(WAITING.formatted(ahead))));
+             // The question as a message, not through a template parameter: it
+             // is user input, and a user's "{" must never reach the template
+             // renderer. The format is in the system prompt.
+             Stream<ChatResponse> written = client.prompt()
+                     .messages(conversation)
+                     .toolContext(Map.of(ToolLedger.KEY, ledger))
+                     .stream()
+                     .chatResponse()
+                     .toStream()) {
+            String round = null;
+            boolean writing = false;
+            long shownAt = 0;
+            for (Iterator<ChatResponse> it = written.iterator(); it.hasNext(); ) {
+                ChatResponse response = it.next();
+                if (response == null) continue;
+                // A round after a tool call has an id of its own: only the
+                // last round's text is the answer, as call() returns it.
+                String id = response.getMetadata() == null ? null : response.getMetadata().getId();
+                if (id != null && !id.isBlank() && !id.equals(round)) {
+                    if (round != null) draft.restart();
+                    round = id;
+                }
+                Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
+                if (usage != null && usage.getCompletionTokens() != null && usage.getCompletionTokens() > 0) {
+                    tokens = usage.getCompletionTokens();
+                }
+                Generation g = response.getResult();
+                if (g == null) continue;
+                String piece = g.getOutput() == null ? null : g.getOutput().getText();
+                if (piece != null && !piece.isEmpty()) {
+                    draft.append(piece);
+                    if (!writing) {
+                        writing = true;
+                        firstWordAt = System.nanoTime();
+                        ledger.step(ToolLedger.Step.WRITING);
+                    }
+                    long now = System.nanoTime();
+                    if (events != null && now - shownAt >= DRAFT_EVERY_NANOS) {
+                        shownAt = now;
+                        draft.next().ifPresent(d -> send(tell, ChatEvent.draft(d)));
+                    }
+                }
+                String reason = g.getMetadata() == null ? null : g.getMetadata().getFinishReason();
+                if (reason != null && !reason.isBlank()) finish = reason;
+            }
+            if (events != null) draft.next().ifPresent(d -> send(tell, ChatEvent.draft(d)));
         } catch (InterruptedException e) {
             // The reader went away while the question waited.
             Thread.currentThread().interrupt();
@@ -503,11 +557,16 @@ public class ChatService {
         }
         ledger.step(ToolLedger.Step.CHECKING);
 
-        Generation g = response == null ? null : response.getResult();
-        String raw = g == null || g.getOutput() == null ? null : g.getOutput().getText();
+        String raw = draft.raw();
+        // Counts only, never the text: how long the answer was and how fast it
+        // came, the tokens when the server reports them (stream-usage).
+        if (firstWordAt != 0) {
+            log.info("answer written: {} chars, {} tokens, {} ms from the first word, finish {}", raw.length(),
+                    tokens == null ? "?" : tokens, (System.nanoTime() - firstWordAt) / 1_000_000, finish);
+        }
         // Cut at max-tokens: refused even when what was written happens to
         // parse, because the part that would have followed is unknown.
-        AnswerValidator.Result r = cutShort(g)
+        AnswerValidator.Result r = cutShort(finish)
                 ? AnswerValidator.Result.fail("answer cut at the token limit")
                 : AnswerValidator.validate(answerLimits ? cutBack(parse(raw)) : parse(raw), ledger, question);
         AnswerContract served;
@@ -654,10 +713,12 @@ public class ChatService {
     /**
      * Server-sent events for perceived latency: a "progress" event as each
      * tool runs, one "found" event with what the search with the question
-     * found, then one "answer" event with the validated answer. Raw model
-     * tokens are never streamed — they are unvalidated, and an amount shown
-     * and then withdrawn has still been read. What "found" carries is the
-     * law's own text, as the database holds it.
+     * found, "draft" events with the answer's prose as the model writes it,
+     * then one "answer" event with the validated answer, which takes the
+     * draft's place. A draft holds no figure the tools did not return, and
+     * stops where one would be (AnswerDraft): an amount shown and then
+     * withdrawn has still been read. What "found" carries is the law's own
+     * text, as the database holds it.
      */
     public Flux<ChatEvent> events(String question) {
         return events(question, null);
@@ -700,10 +761,16 @@ public class ChatService {
     }
 
     /** The model stopped because it reached max-tokens, not because it had finished. */
-    static boolean cutShort(Generation g) {
-        return g != null && g.getMetadata() != null
-                && "length".equalsIgnoreCase(g.getMetadata().getFinishReason());
+    static boolean cutShort(String finishReason) {
+        return "length".equalsIgnoreCase(finishReason);
     }
+
+    /**
+     * How often the page is sent the draft while the model writes: some
+     * three words a time at Ollama's 14 tokens a second, and a few events a
+     * second, not one a token.
+     */
+    static final long DRAFT_EVERY_NANOS = 200_000_000L;
 
     AnswerContract parse(String raw) {
         String json = extractJson(raw);
@@ -742,15 +809,18 @@ public class ChatService {
                 lawTools.disclaimer());
     }
 
-    /** One server-sent event: {@code type} is "progress", "found" or "answer". */
-    public record ChatEvent(String type, String step, List<LawTools.SearchHit> hits, AnswerContract answer) {
-        static ChatEvent progress(String step) { return new ChatEvent("progress", step, null, null); }
+    /** One server-sent event: {@code type} is "progress", "found", "draft" or "answer". */
+    public record ChatEvent(String type, String step, List<LawTools.SearchHit> hits, AnswerDraft.Draft draft,
+                            AnswerContract answer) {
+        static ChatEvent progress(String step) { return new ChatEvent("progress", step, null, null, null); }
 
         static ChatEvent found(List<LawTools.SearchHit> hits) {
-            return new ChatEvent("found", null, List.copyOf(hits), null);
+            return new ChatEvent("found", null, List.copyOf(hits), null, null);
         }
 
-        static ChatEvent answer(AnswerContract a) { return new ChatEvent("answer", null, null, a); }
+        static ChatEvent draft(AnswerDraft.Draft d) { return new ChatEvent("draft", null, null, d, null); }
+
+        static ChatEvent answer(AnswerContract a) { return new ChatEvent("answer", null, null, null, a); }
     }
 
     public static class ModelUnavailableException extends RuntimeException {

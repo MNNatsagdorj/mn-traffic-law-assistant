@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import mn.police.assistant.chat.AnswerContract.Confidence;
 import mn.police.assistant.faq.FaqService;
@@ -28,7 +29,9 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -218,6 +221,43 @@ class ChatFlowDbTest {
     }
 
     @Test
+    void theAnswerIsShownAsItIsWrittenThenTheValidatedOneTakesItsPlace() {
+        List<ChatService.ChatEvent> events = new CopyOnWriteArrayList<>();
+        AnswerContract a = chat.answer("Согтуу жолоодсон", null, events::add);
+        assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
+
+        List<String> seen = events.stream().map(e -> e.type().equals("progress") ? e.step() : e.type()).toList();
+        int writing = seen.indexOf(ToolLedger.Step.WRITING.mn);
+        int firstDraft = seen.indexOf("draft");
+        int lastDraft = seen.lastIndexOf("draft");
+        int checking = seen.indexOf(ToolLedger.Step.CHECKING.mn);
+        assertThat(firstDraft).as("a draft while the model writes").isPositive();
+        assertThat(writing).isBetween(0, firstDraft);
+        assertThat(lastDraft).isLessThan(checking);
+        // The last draft is what the stand-in wrote, word for word; the
+        // validated answer then comes in its place.
+        AnswerDraft.Draft last = events.get(lastDraft).draft();
+        assertThat(last.situationSummary()).isEqualTo(a.situationSummary());
+        assertThat(last.immediateSteps()).isEqualTo(a.immediateSteps());
+        assertThat(last.options()).extracting(AnswerDraft.OptionDraft::labelMn)
+                .containsExactlyElementsOf(a.options().stream().map(AnswerContract.Option::labelMn).toList());
+    }
+
+    @Test
+    void aFigureNoToolReturnedIsInNoDraft() {
+        // As the 4B wrote it (2026-12-25): 400 төгрөг for 400 units.
+        distort = a -> a.put("situationSummary",
+                "Согтуугаар жолоодсон бол 400 төгрөгөөр торгож, жолоодох эрхийг нэг жилээр хасна.");
+        List<ChatService.ChatEvent> events = new CopyOnWriteArrayList<>();
+        AnswerContract a = chat.answer("Согтуу жолоодсон", null, events::add);
+
+        assertThat(a.confidence()).isEqualTo(Confidence.INSUFFICIENT);
+        List<AnswerDraft.Draft> drafts = events.stream().filter(e -> e.type().equals("draft"))
+                .map(ChatService.ChatEvent::draft).toList();
+        assertThat(drafts).allSatisfy(d -> assertThat(String.valueOf(d.situationSummary())).doesNotContain("400"));
+    }
+
+    @Test
     void aFineTheModelWritesInThePenaltyFieldIsNotWhatIsShown() {
         // Not asked for it any more, a model may still write one.
         distort = a -> {
@@ -257,16 +297,20 @@ class ChatFlowDbTest {
     }
 
     @Test
-    void streamEmitsProgressAndWhatTheSearchFoundThenOnlyTheValidatedAnswer() {
+    void streamEmitsProgressWhatTheSearchFoundAndDraftsThenTheValidatedAnswer() {
         List<ChatService.ChatEvent> events = chat.events("Согтуу жолоодсон").collectList().block();
         assertThat(events).isNotNull();
         assertThat(events.get(events.size() - 1).type()).isEqualTo("answer");
         List<ChatService.ChatEvent> before = events.subList(0, events.size() - 1);
-        assertThat(before).extracting(ChatService.ChatEvent::type).containsOnly("progress", "found");
+        assertThat(before).extracting(ChatService.ChatEvent::type).containsOnly("progress", "found", "draft");
+        // A draft carries the prose only: none of the answer's figures,
+        // citations or confidence, which come with the answer.
+        assertThat(before).filteredOn(e -> e.type().equals("draft"))
+                .isNotEmpty().allSatisfy(e -> assertThat(e.answer()).isNull());
         assertThat(before).filteredOn(e -> e.type().equals("progress"))
                 .extracting(ChatService.ChatEvent::step)
                 .contains(ToolLedger.Step.SEARCH.mn, ToolLedger.Step.PENALTY.mn,
-                        ToolLedger.Step.CHECKING.mn);
+                        ToolLedger.Step.WRITING.mn, ToolLedger.Step.CHECKING.mn);
         // What the search with the question found, once, right after the
         // search and before the model's first word: the hits the model got.
         List<String> types = before.stream().map(ChatService.ChatEvent::type).toList();
@@ -386,6 +430,11 @@ class ChatFlowDbTest {
         var sse = http.postForEntity("/api/chat/stream", body, String.class);
         assertThat(sse.getBody()).contains("event:progress").contains("event:found")
                 .contains("\"hits\":[{\"chunkId\"").contains("event:answer");
+        // The draft as the page reads it: the prose, nothing else.
+        assertThat(sse.getBody()).contains("event:draft")
+                .contains("data:{\"situationSummary\":\"Та согтуугаар")
+                .contains("\"immediateSteps\":[").contains("\"options\":[{\"labelMn\":");
+        assertThat(sse.getBody().indexOf("event:draft")).isLessThan(sse.getBody().indexOf("event:answer"));
 
         var empty = http.postForEntity("/api/chat", new HttpEntity<>(Map.of("text", " "), headers), String.class);
         assertThat(empty.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -481,17 +530,71 @@ class ChatFlowDbTest {
             s.createContext("/v1/chat/completions", ex -> {
                 JsonNode req = M.readTree(ex.getRequestBody());
                 requests.add(req);
-                byte[] out = M.writeValueAsBytes(reply(req));
-                ex.getResponseHeaders().add("Content-Type", "application/json");
-                ex.sendResponseHeaders(200, out.length);
-                ex.getResponseBody().write(out);
-                ex.close();
+                respond(ex, req, reply(req));
             });
             s.start();
             return s;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Characters of the content per streamed piece: a few tokens, as a server sends them. */
+    static final int PIECE = 24;
+
+    /**
+     * The reply as a server sends it: whole, or, asked to stream, as
+     * server-sent chunks, the content in pieces and the tool calls in one,
+     * then the finish reason and [DONE]. Each reply has an id of its own, as
+     * each round of a server's does.
+     */
+    static void respond(HttpExchange ex, JsonNode req, ObjectNode reply) throws IOException {
+        if (!req.path("stream").asBoolean(false)) {
+            byte[] out = M.writeValueAsBytes(reply);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, out.length);
+            ex.getResponseBody().write(out);
+            ex.close();
+            return;
+        }
+        ex.getResponseHeaders().add("Content-Type", "text/event-stream");
+        ex.sendResponseHeaders(200, 0);
+        try (OutputStream out = ex.getResponseBody()) {
+            JsonNode choice = reply.get("choices").get(0);
+            JsonNode message = choice.get("message");
+            String id = "stub-" + java.util.UUID.randomUUID();
+            JsonNode content = message.get("content");
+            if (content != null && content.isTextual()) {
+                String text = content.asText();
+                for (int i = 0; i < text.length(); i += PIECE) {
+                    ObjectNode delta = M.createObjectNode();
+                    if (i == 0) delta.put("role", "assistant");
+                    delta.put("content", text.substring(i, Math.min(text.length(), i + PIECE)));
+                    chunk(out, id, delta, null);
+                }
+            }
+            if (message.has("tool_calls")) {
+                ObjectNode delta = M.createObjectNode().put("role", "assistant");
+                ArrayNode calls = delta.putArray("tool_calls");
+                int n = 0;
+                for (JsonNode c : message.get("tool_calls")) calls.add(((ObjectNode) c.deepCopy()).put("index", n++));
+                chunk(out, id, delta, null);
+            }
+            chunk(out, id, M.createObjectNode(), choice.get("finish_reason").asText());
+            out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
+        }
+        ex.close();
+    }
+
+    private static void chunk(OutputStream out, String id, ObjectNode delta, String finish) throws IOException {
+        ObjectNode chunk = M.createObjectNode().put("id", id).put("object", "chat.completion.chunk")
+                .put("created", 0).put("model", "stub");
+        ObjectNode choice = chunk.putArray("choices").addObject().put("index", 0);
+        choice.set("delta", delta);
+        if (finish == null) choice.putNull("finish_reason");
+        else choice.put("finish_reason", finish);
+        out.write(("data: " + M.writeValueAsString(chunk) + "\n\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
     }
 
     static ObjectNode reply(JsonNode req) throws IOException {

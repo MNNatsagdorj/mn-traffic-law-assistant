@@ -103,12 +103,15 @@ class AnswerLimitsFlowDbTest {
         String summary = "Согтуугаар тээврийн хэрэгсэл жолоодсон бол Зөрчлийн тухай хуулийн 14.7-д заасны дагуу "
                 + "торгох, жолоодох эрхийг хасах шийтгэл оногдуулна. Шийтгэл оногдуулсан шийдвэрийг эс зөвшөөрвөл "
                 + "гомдол гаргаж болно, гомдлоо бичгээр гаргах бөгөөд шийдвэрийг хүлээн авсан өдрөөс эхлэн тоолно. "
-                + "Эрх бүхий албан тушаалтан эцсийн хэмжээг тогтоох ба шүүх хянан шийдвэрлэх боломжтой, иргэн өөрийн";
+                + "Хэргийг хянан шийдвэрлэх явцад та өөрийн тайлбарыг гаргаж, нотлох баримтаа ирүүлэх эрхтэй бөгөөд "
+                + "өмгөөлөгчийн туслалцаа авч болно. Эрх бүхий албан тушаалтан эцсийн хэмжээг тогтоох ба шүүх хянан "
+                + "шийдвэрлэх боломжтой, иргэн өөрийн эрх ашгийг хамгаалах зорилгоор холбогдох байгууллагад хандаж";
+        assertThat(summary.length()).isGreaterThan(ChatService.SUMMARY_CHARS);
         written = a -> a.put("situationSummary", summary.substring(0, ChatService.SUMMARY_CHARS));
         AnswerContract a = chat.answer("Согтуу жолоодсон");
 
         assertThat(a.confidence()).isEqualTo(Confidence.MEDIUM);
-        assertThat(a.situationSummary()).endsWith("гаргаж болно, гомдлоо бичгээр гаргах бөгөөд шийдвэрийг хүлээн авсан өдрөөс эхлэн тоолно.");
+        assertThat(a.situationSummary()).endsWith("өмгөөлөгчийн туслалцаа авч болно.");
     }
 
     static HttpServer start() {
@@ -123,11 +126,7 @@ class AnswerLimitsFlowDbTest {
                     ObjectNode answer = (ObjectNode) M.readTree(message.get("content").asText());
                     ((ObjectNode) message).put("content", M.writeValueAsString(written.apply(answer)));
                 }
-                byte[] out = M.writeValueAsBytes(reply);
-                ex.getResponseHeaders().add("Content-Type", "application/json");
-                ex.sendResponseHeaders(200, out.length);
-                ex.getResponseBody().write(out);
-                ex.close();
+                ChatFlowDbTest.respond(ex, req, reply);
             });
             s.start();
             return s;

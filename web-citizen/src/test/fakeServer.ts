@@ -173,6 +173,8 @@ export function openStream(signal?: AbortSignal | null) {
     raw,
     progress: (step: string) => event('progress', { step }),
     found: (hits: unknown[]) => event('found', { hits }),
+    /** The answer's prose so far, as AnswerDraft.Draft. */
+    draft: (draft: unknown) => event('draft', draft),
     answer: (answer: Answer) => event('answer', answer),
     error: (message: string) => event('error', { message }),
     /** The server closed the stream. */

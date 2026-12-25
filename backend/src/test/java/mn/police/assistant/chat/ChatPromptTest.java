@@ -189,11 +189,15 @@ class ChatPromptTest {
 
     @Test
     void aTextStoppedAtItsLimitIsCutBackToASentenceOrAWord() {
-        // Past half the limit, the last full sentence.
+        // The last full sentence.
         String two = "Шийдвэрийг хүлээн авснаас хойш ажлын 5 өдрийн дотор гомдол гаргана. Гомдлоо бичгээр гар";
         assertThat(ChatService.cutBack(two, two.length()))
                 .isEqualTo("Шийдвэрийг хүлээн авснаас хойш ажлын 5 өдрийн дотор гомдол гаргана.");
-        // Else the last whole word, and "…".
+        // Before half the limit too: no sentence is shown cut.
+        String early = "Торгууль ногдуулна. Согтуу жолоодоод баригдвал 14.7 дугаар зүйлийн 5 дахь хэсэг, 27.10 дугаар "
+                + "зүйлийн 5 дахь хэсэг, 14.11 дугаар зүйлийн 4";
+        assertThat(ChatService.cutBack(early, early.length())).isEqualTo("Торгууль ногдуулна.");
+        // With none, the last whole word, and "…".
         String one = "Ослын дохионы гэрлээ асааж, ослын зогсолтын тэмдгийг тавьж, тээврийн хэрэгслийг хөдөлгө";
         assertThat(ChatService.cutBack(one, one.length()))
                 .isEqualTo("Ослын дохионы гэрлээ асааж, ослын зогсолтын тэмдгийг тавьж, тээврийн хэрэгслийг…");
@@ -203,7 +207,9 @@ class ChatPromptTest {
         assertThat(ChatService.cutBack(null, 10)).isNull();
 
         String step = "Осолд өртсөн хүнд эмнэлгийн анхны тусламж үзүүлж, түргэн тусламж дуудах, цагдаад мэдэгдэх ба "
-                + "хэргийн газрыг хамгаалж, гэрчүүдийн нэр, утасны дугаарыг тэмдэглэн авч, тээврийн хэрэгслийг хөдөлгө";
+                + "хэргийн газрыг хамгаалж, гэрчүүдийн нэр, утасны дугаарыг тэмдэглэн авч, ослын газрын зургийг "
+                + "бүх талаас нь авч, тээврийн хэрэгслийг хөдөлгө";
+        assertThat(step.length()).isGreaterThan(ChatService.STEP_CHARS);
         AnswerContract cut = ChatService.cutBack(new AnswerContract(null, List.of(step.substring(0, ChatService.STEP_CHARS)),
                 null, null, null, List.of(), AnswerContract.Confidence.HIGH, null, null));
         assertThat(cut.immediateSteps().get(0)).endsWith("…").hasSizeLessThanOrEqualTo(ChatService.STEP_CHARS + 1);

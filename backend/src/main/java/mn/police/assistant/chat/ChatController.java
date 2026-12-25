@@ -18,7 +18,9 @@ import java.util.Map;
 /**
  * POST /api/chat returns one validated {@link AnswerContract}.
  * POST /api/chat/stream returns server-sent events: "progress" while tools
- * run, then "answer" with the same validated contract.
+ * run, "found" with what the search with the question found, "draft" with
+ * what the model has written so far (no figure no tool returned:
+ * AnswerDraft), then "answer" with the same validated contract.
  *
  * <p>Both are POST so the question never lands in a URL, an access log or a
  * proxy cache: people describe accidents with plate and register numbers.
@@ -50,6 +52,7 @@ public class ChatController {
                 .map(e -> ServerSentEvent.<Object>builder(switch (e.type()) {
                             case "answer" -> e.answer();
                             case "found" -> Map.of("hits", e.hits());
+                            case "draft" -> e.draft();
                             default -> Map.of("step", e.step());
                         })
                         .event(e.type())

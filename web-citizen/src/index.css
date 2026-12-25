@@ -203,6 +203,20 @@ body {
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner { animation: spin 0.8s linear infinite; }
 
+/* The caret at the end of the answer while the model writes it (DraftView). */
+@keyframes blink { 50% { opacity: 0; } }
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.7;
+  animation: blink 1s steps(1) infinite;
+}
+
 /* Reduced motion is gentler motion, not none: what enters still fades in, all
    at once, without moving. */
 @media (prefers-reduced-motion: reduce) {
@@ -214,4 +228,5 @@ body {
     .swap-in, .appear { transform: none; filter: none; }
   }
   .spinner { animation-duration: 2.4s; }
+  .caret { animation: none; }
 }

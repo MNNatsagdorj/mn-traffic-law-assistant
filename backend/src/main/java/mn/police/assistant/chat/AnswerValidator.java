@@ -455,26 +455,52 @@ public final class AnswerValidator {
 
     /** Null when every figure in the prose traces to a tool result. */
     static String proseFigures(AnswerContract a, ToolLedger ledger) {
-        Set<BigDecimal> units = new HashSet<>();
-        Set<BigDecimal> money = new HashSet<>();
-        Set<BigDecimal> durations = new HashSet<>();
-        units.add(BigDecimal.ONE);
-        ledger.mntPerUnit().ifPresent(m -> money.add(BigDecimal.valueOf(m)));
-        for (PenaltyRange p : ledger.penalties()) {
-            addInt(units, p.unitsMin());
-            addInt(units, p.unitsMax());
-            addLong(money, p.mntMin());
-            addLong(money, p.mntMax());
-            addInt(durations, p.detentionDaysMin());
-            addInt(durations, p.detentionDaysMax());
-            for (Integer months : new Integer[]{p.licenceMonthsMin(), p.licenceMonthsMax()}) {
-                addInt(durations, months);
-                if (months != null && months % 12 == 0) addInt(durations, months / 12);
-            }
-        }
-        for (Deadline d : ledger.deadlines()) addInt(durations, d.value());
-
+        Figures figures = Figures.of(ledger);
         for (String text : proseFields(a)) {
+            String problem = figures.problem(text);
+            if (problem != null) return problem;
+        }
+        for (Option o : nullSafe(a.options())) {
+            String problem = figures.costProblem(o.costMn());
+            if (problem != null) return problem;
+        }
+        return null;
+    }
+
+    /**
+     * The amounts and durations the tools returned, which the prose may name
+     * (proseFigures), and the check of one text against them: of a whole
+     * answer here, and of what the model has written so far while it writes
+     * (AnswerDraft).
+     */
+    static final class Figures {
+        private final Set<BigDecimal> units = new HashSet<>();
+        private final Set<BigDecimal> money = new HashSet<>();
+        private final Set<BigDecimal> durations = new HashSet<>();
+
+        static Figures of(ToolLedger ledger) {
+            Figures f = new Figures();
+            f.units.add(BigDecimal.ONE);
+            ledger.mntPerUnit().ifPresent(m -> f.money.add(BigDecimal.valueOf(m)));
+            for (PenaltyRange p : ledger.penalties()) {
+                addInt(f.units, p.unitsMin());
+                addInt(f.units, p.unitsMax());
+                addLong(f.money, p.mntMin());
+                addLong(f.money, p.mntMax());
+                addInt(f.durations, p.detentionDaysMin());
+                addInt(f.durations, p.detentionDaysMax());
+                for (Integer months : new Integer[]{p.licenceMonthsMin(), p.licenceMonthsMax()}) {
+                    addInt(f.durations, months);
+                    if (months != null && months % 12 == 0) addInt(f.durations, months / 12);
+                }
+            }
+            for (Deadline d : ledger.deadlines()) addInt(f.durations, d.value());
+            return f;
+        }
+
+        /** Null when every amount and duration in {@code text} is one the tools returned; else which is not. */
+        String problem(String text) {
+            if (text == null) return null;
             Matcher m = MONEY.matcher(text);
             while (m.find()) {
                 BigDecimal v = amount(m.group(1), m.group(2));
@@ -507,21 +533,26 @@ public final class AnswerValidator {
                     }
                 }
             }
+            return null;
         }
-        // A cost is time or money: a large number in one is an amount, with
-        // a currency the patterns above do not know, or with none
-        // ("Тооцоолсон хэмжээ: 1000000 МАН" was served before МАН was one).
-        for (Option o : nullSafe(a.options())) {
-            if (o.costMn() == null) continue;
-            Matcher n = LARGE_NUMBER.matcher(o.costMn());
+
+        /**
+         * As {@link #problem}, for an option's cost. A cost is time or money: a
+         * large number in one is an amount, with a currency the patterns do not
+         * know, or with none ("Тооцоолсон хэмжээ: 1000000 МАН" was served
+         * before МАН was one).
+         */
+        String costProblem(String cost) {
+            if (cost == null) return null;
+            Matcher n = LARGE_NUMBER.matcher(cost);
             while (n.find()) {
                 BigDecimal v = amount(n.group(1), null);
                 if (v == null || !(money.contains(v) || units.contains(v))) {
                     return "figure in text not returned by calculatePenalty: " + n.group();
                 }
             }
+            return null;
         }
-        return null;
     }
 
     private static List<String> proseFields(AnswerContract a) {

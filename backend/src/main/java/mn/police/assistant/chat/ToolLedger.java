@@ -41,6 +41,7 @@ public final class ToolLedger {
         DEADLINES("Хугацааг шалгаж байна"),
         PROCEDURE("Журам хайж байна"),
         ESCALATE("Холбогдох байгууллагыг тодорхойлж байна"),
+        WRITING("Хариултыг бичиж байна"),
         CHECKING("Хариултыг шалгаж байна");
 
         public final String mn;

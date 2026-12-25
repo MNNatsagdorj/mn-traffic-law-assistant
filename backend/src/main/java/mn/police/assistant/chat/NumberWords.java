@@ -152,6 +152,12 @@ final class NumberWords {
         return SMALL.containsKey(w) || HUNDRED.contains(w) || BIG.containsKey(w);
     }
 
+    /** A number-word, the lower end of a range ("долоогоос") among them, in any letter case. */
+    static boolean isNumberWord(String w) {
+        String lower = w.toLowerCase(Locale.ROOT);
+        return isNumber(lower) || FROM.containsKey(lower);
+    }
+
     /** True when the word at {@code i} directly follows the one before it. */
     private static boolean joined(List<Word> words, int i) {
         return i > 0 && words.get(i).follows();
