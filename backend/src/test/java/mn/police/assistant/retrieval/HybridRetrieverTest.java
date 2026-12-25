@@ -70,6 +70,14 @@ class HybridRetrieverTest {
         var p5 = new Chunk("zorchil:14.7:p5", "zorchil", "14.7", "5", p1.headingPath(),
                 "14.7 дугаар зүйл. Х\n5.Жолооч:\n5.1.согтуурсан;\n5.3.зайлсхийсэн бол торгоно.", null, 0);
         assertThat(p5.citationOf(p5.text())).isEqualTo("14.7 дугаар зүйлийн 5 дахь хэсэг");
+        // The one part a text shows, items and all; none when it shows several.
+        assertThat(Chunk.onlyPart(p5.text())).isEqualTo("5");
+        assertThat(Chunk.onlyPart("14.7 дугаар зүйл. Х\n…\n5.Жолооч:\n5.1.согтуурсан;\n…")).isEqualTo("5");
+        assertThat(Chunk.onlyPart("13.10 дугаар зүйл. Мал\n5.4.Нэг;")).isEqualTo("5.4");
+        assertThat(Chunk.onlyPart(text)).isNull();
+        assertThat(Chunk.onlyPart(p54.text())).isNull();
+        assertThat(Chunk.onlyPart("12.Нэг.\n12¹.Хоёр.")).isNull();
+        assertThat(Chunk.onlyPart("14.7 дугаар зүйл. Х\nДугааргүй өгүүлбэр.")).isNull();
         assertThat(p1.citationOf(text.substring(0, text.indexOf("6.Ядарсан")))).isEqualTo("14.7 дугаар зүйлийн 1–5.3 дахь хэсэг");
         // Cut to fit: the parts left in what was shown.
         assertThat(p1.citationOf(text.substring(0, text.indexOf("5.Жолооч")))).isEqualTo("14.7 дугаар зүйлийн 1–2 дахь хэсэг");

@@ -989,10 +989,11 @@ model's: the service takes them from the ledger and ignores whatever the
 model wrote there. They stay in the schema it is shown only as a cue, cut to
 a penalty's two unit counts and a deadline's id, and optional: left out
 altogether, they took away the model's reason to look things up first (item
-30). The penalty is the `calculatePenalty` result for a provision the
-answer cites (same law and article; of several, the one asked for last), and
-none when no cited provision has one: a range under an answer that does not
-cite its article would have nothing to be read against. The deadlines are
+30). The penalty is the `calculatePenalty` result for the first provision
+the answer cites that has one (same law and article; of several calls for it,
+the one for the part cited, else the one asked for last), and none when no
+cited provision has one: a range under an answer that does not cite its
+article would have nothing to be read against (item 41). The deadlines are
 those the options link by id, then, of each `getDeadlines` call none of whose
 results is linked, the first, its shortest window (not for the kind "other",
 which holds everything without a kind of its own); of a call's, one set by a
@@ -1852,6 +1853,56 @@ the penalty parser.
     - `ChatFlowDbTest`: a hit is cited from the first part shown;
     - the whole suite: 199 tests.
 
+41. **The 4B had no fine to give: the service now looks it up.** On Ollama
+    the 4B did not call `calculatePenalty` (item 40), so an answer about a
+    fine had no amount, and a licence term it wrote out was refused. Before
+    the model's turn the service now asks, as it does for deadlines (item
+    38), for the fine of each hit that shows one part, as an individual
+    (`ChatService.conversation`, calls `penalty_found_1`, `_2`):
+    - one part: `Chunk.onlyPart`, the part's number when every number in
+      the text shown is that part or its items, so 14.7:p5 and an excerpt
+      of part 5 alone, not a hit that shows parts 1–6;
+    - the first two hits that have a fine (`FOUND_FINES`). Handed the fines
+      of all five hits (14.7 part 5, 400 units; Эрүүгийн хууль 27.10 part
+      5, 14,000; 27.2, 27,000; 14.11 part 4, 15), the 4B listed all four as
+      the cost of an appeal;
+    - an individual: `calculatePenalty` falls back to the rows whose subject
+      the parser could not tell, as before, and says so in its result.
+
+    Which fine the answer shows changed with it. Of several provisions
+    cited, it was the last call for any of them. Asked about drunk driving,
+    the 4B cited 14.7 part 5, then 27.10 part 5 and 27.2 (railways), and
+    27.2's 27,000 units were shown. It is now the fine of the first provision
+    cited that has one, and of several calls for one article, the call for
+    the part cited, the citation's or else its chunk's ("zorchil:14.7:p5"),
+    an item counting as its part (`AnswerValidator.penaltyFor`, `partCited`).
+
+    Rule 6 of the system prompt gave as its example "Гомдол гаргах боломжтой,
+    хугацаа нь X хоног, ийм зардалтай", and the 4B wrote an option "Хугацаа
+    нь X хоног, ийм зардалтай". The example is now "Гомдол гаргах боломжтой",
+    with no blanks to fill.
+
+    Asked "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?" on Ollama
+    (temperature 0.7, so each run is a draw):
+
+    | Run | Seconds | Served |
+    |---|---|---|
+    | before the last two changes | 289, of them a wait behind another question | HIGH, 27,000 units shown, the four fines as an appeal's cost, an option "Хугацаа нь X хоног" |
+    | after | 172 | refused: "400 төгрөг" in the text. The fine is 400 units, 400,000 ₮ |
+
+    The refusal is the check doing its work: 400 ₮ is not the fine. Both
+    times the search found 14.7 part 5 first and its 400 units were looked
+    up; the first run's citations now show those 400 units
+    (`AnswerValidatorTest`).
+
+    Checked:
+    - `HybridRetrieverTest`: `onlyPart`;
+    - `AnswerValidatorTest`: the first provision cited, the part cited
+      before the last call, `partCited`;
+    - `ChatFlowDbTest`: 14.7 part 5's fine is looked up, 400 units, a year's
+      licence or 7–30 days, at most two, each call with its result;
+    - the whole suite: 203 tests.
+
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
 hits of up to 1,200 characters (7,000 of a prompt's 11,400 tokens);
 containers started from an older compose file keep their old port bindings
@@ -1872,11 +1923,10 @@ reviewed answer has been written yet. On Ollama the 4B's answers are
 short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
 so the licence questions want a reviewed answer; it writes "5 хоног" for a
 window of five working days, which the duration check, comparing numbers,
-lets through (the deadline shown under it says working days). On Ollama
-the 4B does not call `calculatePenalty` (item 40), so an answer about a
-fine has no amount, and a licence term or detention it writes out is
-refused. The service could look up the penalty of a part it found, as it
-looks up deadlines (item 38). Some wordings still miss Зөрчлийн тухай хууль
+lets through (the deadline shown under it says working days). Handed the
+fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
+units, and the answer was refused. A hit that shows several parts gets no
+fine looked up. Some wordings still miss Зөрчлийн тухай хууль
 14.7: "Согтуугаар машин жолоодвол … торгууль" finds 14.6.6 first
 (permitting a drunk driver onto the road), "Архи уучихаад …" no part of
 14.7, and the phone question finds 14.7 7th, not 2nd. Some articles that an

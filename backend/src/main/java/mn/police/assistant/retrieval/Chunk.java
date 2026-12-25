@@ -71,6 +71,20 @@ public record Chunk(String chunkId, String lawId, String article, String part,
     }
 
     /**
+     * The one part a text shows, with or without its items ("5" for "5.Жолооч:
+     * 5.1. … 5.3. …"); null when it shows several parts, or none numbered.
+     */
+    public static String onlyPart(String text) {
+        List<String> numbers = numbersIn(text);
+        if (numbers.isEmpty()) return null;
+        String first = numbers.get(0);
+        for (String n : numbers) {
+            if (!n.equals(first) && !n.startsWith(first + ".")) return null;
+        }
+        return first;
+    }
+
+    /**
      * The citation of what was shown from this chunk. A sub-chunk of a long
      * article holds several parts (14.7:p1 holds parts 1 to 6; 13.10:p5.4
      * holds items 5.4 to 5.6 and part 6) and is cited from the first number

@@ -247,21 +247,50 @@ public final class AnswerValidator {
     }
 
     /**
-     * The calculatePenalty result the answer shows: of those for a provision
-     * it cites (same law and article), the one asked for last; null when
-     * there is none. A range for a provision the answer does not cite would
-     * stand under it with nothing to read it against. Usually there is one.
-     * The model is not asked to copy it: copying was where it wrote zeros or
-     * a figure no tool returned.
+     * The calculatePenalty result the answer shows: that of the first
+     * provision it cites (same law and article) that one was asked for; null
+     * when there is none. A range for a provision the answer does not cite
+     * would stand under it with nothing to read it against. The model is not
+     * asked to copy it: copying was where it wrote zeros or a figure no tool
+     * returned.
+     *
+     * <p>The service asks for the fines of what its search found
+     * (ChatService.conversation), so an answer may cite several provisions
+     * with one. The first cited is the one the answer is about: asked about
+     * drunk driving, the 4B cited 14.7 part 5, then 27.10 part 5 and 27.2 of
+     * the criminal code (railways), and the last of those, 27 000 units, was
+     * shown (2026-12-25). Of the calls for the provision, one for the part
+     * cited (the citation's, else its chunk's, zorchil:14.7:p5), else the
+     * last: two parts of 14.7 found together are two calls for 14.7.
      */
     static PenaltyRange penaltyFor(List<Citation> cited, ToolLedger ledger) {
-        PenaltyRange last = null;
-        for (ToolLedger.PenaltyCall call : ledger.penaltyCalls()) {
-            boolean forCited = cited.stream().anyMatch(c ->
-                    Objects.equals(call.law(), c.lawId()) && Objects.equals(call.article(), c.article()));
-            if (forCited) last = call.range();
+        for (Citation c : cited) {
+            String part = partCited(c);
+            PenaltyRange last = null, ofPart = null;
+            for (ToolLedger.PenaltyCall call : ledger.penaltyCalls()) {
+                if (!Objects.equals(call.law(), c.lawId()) || !Objects.equals(call.article(), c.article())) continue;
+                last = call.range();
+                if (part != null && part.equals(topLevel(call.part()))) ofPart = call.range();
+            }
+            if (last != null) return ofPart != null ? ofPart : last;
         }
-        return last;
+        return null;
+    }
+
+    /** The part a citation names, as a part ("5" of "5.3"), else its chunk's; null when neither. */
+    static String partCited(Citation c) {
+        String part = c.part();
+        if ((part == null || part.isBlank()) && c.chunkId() != null) {
+            int p = c.chunkId().lastIndexOf(":p");
+            if (p >= 0) part = c.chunkId().substring(p + 2).replaceFirst("-\\d+$", "");
+        }
+        return topLevel(part);
+    }
+
+    /** "5" of "5.3" and of "5"; null for null or blank. */
+    static String topLevel(String part) {
+        if (part == null || part.isBlank()) return null;
+        return part.strip().split("\\.", 2)[0];
     }
 
     /**

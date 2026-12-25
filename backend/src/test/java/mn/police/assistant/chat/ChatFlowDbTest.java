@@ -139,9 +139,14 @@ class ChatFlowDbTest {
         assertThat(userText(first)).isEqualTo("Согтуу жолоодоод баригдсан. {x} Хэд вэ?");
         // Then the service's search, as a call the model made: the question
         // itself as the query, and what it returned.
+        // A result for each of its calls: the search, and the deadlines and
+        // fines of what it found.
         JsonNode messages = first.get("messages");
-        assertThat(messages).extracting(m -> m.path("role").asText())
-                .containsExactly("system", "user", "assistant", "tool");
+        List<String> roles = new java.util.ArrayList<>();
+        messages.forEach(m -> roles.add(m.path("role").asText()));
+        List<String> expected = new java.util.ArrayList<>(List.of("system", "user", "assistant"));
+        messages.get(2).get("tool_calls").forEach(c -> expected.add("tool"));
+        assertThat(roles).isEqualTo(expected);
         JsonNode searched = messages.get(2).get("tool_calls").get(0);
         assertThat(searched.get("id").asText()).isEqualTo(ChatService.QUESTION_SEARCH);
         assertThat(searched.get("function").get("name").asText()).isEqualTo("searchLaw");
@@ -181,8 +186,9 @@ class ChatFlowDbTest {
             ranges++;
         }
         assertThat(ranges).as("hits holding several parts").isPositive();
-        // The stand-in named the last part of the hit it cites: its words are shown.
-        AnswerContract.Citation c = a.citations().get(0);
+        // The stand-in named the last part of the hit it cites (second): its words are shown.
+        AnswerContract.Citation c = a.citations().get(1);
+        assertThat(c.chunkId()).isEqualTo(hits.get(0).get("chunkId").asText());
         List<String> parts = mn.police.assistant.retrieval.Chunk.numbersIn(hits.get(0).get("text").asText());
         assertThat(parts).isNotEmpty();
         assertThat(c.part()).isEqualTo(parts.get(parts.size() - 1));
@@ -288,9 +294,7 @@ class ChatFlowDbTest {
         // хууль 7.7, the appeal against a penalty: the search (dense only, by
         // default) finds 7.7 first.
         String question = "Торгуулийн шийтгэлд гомдол гаргах хугацаа хэд вэ?";
-        String appealProvision = owner().sql("SELECT embedding::text FROM chunk WHERE chunk_id = 'zorchil_shalgan:7.7'")
-                .query(String.class).single();
-        when(embeddings.embedQuery(question)).thenReturn(appealProvision);
+        when(embeddings.embedQuery(question)).thenReturn(stored("zorchil_shalgan:7.7"));
         AnswerContract a = chat.answer(question);
 
         JsonNode first = requests.get(0);
@@ -313,11 +317,55 @@ class ChatFlowDbTest {
     }
 
     @Test
-    void aQuestionWhoseProvisionsSetNoDeadlineGetsNoDeadlineCall() {
-        chat.answer("Согтуу жолоодсон");
-        JsonNode calls = requests.get(0).get("messages").get(2).get("tool_calls");
-        // Drunk driving (Зөрчлийн тухай хууль 14.7) sets a fine, not a deadline.
-        assertThat(calls).extracting(c -> c.get("id").asText()).containsExactly(ChatService.QUESTION_SEARCH);
+    void aQuestionWhoseProvisionsSetNoDeadlineGetsNoDeadlineCall() throws IOException {
+        // The embedding of Зөрчлийн тухай хууль 14.7 part 5, drunk driving: it
+        // sets a fine, not a deadline.
+        String question = "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?";
+        when(embeddings.embedQuery(question)).thenReturn(stored("zorchil:14.7:p5"));
+        chat.answer(question);
+        JsonNode first = requests.get(0);
+        assertThat(hits(first).get(0).get("chunkId").asText()).isEqualTo("zorchil:14.7:p5");
+        JsonNode calls = first.get("messages").get(2).get("tool_calls");
+        assertThat(calls).extracting(c -> c.get("id").asText())
+                .startsWith(ChatService.QUESTION_SEARCH)
+                .noneMatch(id -> id.startsWith(ChatService.FOUND_DEADLINES));
+    }
+
+    @Test
+    void theFineOfEachPartTheSearchFoundIsLookedUpBeforeTheModelsTurn() throws IOException {
+        String question = "Согтуу жолоодоод баригдвал ямар шийтгэл авах вэ?";
+        when(embeddings.embedQuery(question)).thenReturn(stored("zorchil:14.7:p5"));
+        chat.answer(question);
+        JsonNode first = requests.get(0);
+        JsonNode calls = first.get("messages").get(2).get("tool_calls");
+        // The first hit shows one part, 5: its fine is asked for, as an
+        // individual. Other parts of 14.7 found with it get calls of their own.
+        JsonNode fine = null;
+        List<String> asked = new java.util.ArrayList<>();
+        for (JsonNode c : calls) {
+            if (!c.get("id").asText().startsWith(ChatService.FOUND_PENALTY)) continue;
+            assertThat(c.get("function").get("name").asText()).isEqualTo("calculatePenalty");
+            JsonNode args = M.readTree(c.get("function").get("arguments").asText());
+            assertThat(args.get("subject").asText()).isEqualTo("individual");
+            String key = args.get("law").asText() + " " + args.get("article").asText() + " " + args.get("part").asText();
+            assertThat(asked).as("asked once").doesNotContain(key);
+            asked.add(key);
+            if (key.equals("zorchil 14.7 5")) fine = toolResult(first, c.get("id").asText());
+        }
+        assertThat(fine).as("the fine of 14.7 part 5, among " + asked).isNotNull();
+        assertThat(asked).as("the fines of the first hits that have one").hasSizeBetween(1, ChatService.FOUND_FINES);
+        // As the table holds it: 400 units, a year's licence, or 7 to 30 days.
+        assertThat(fine.get("unitsMax").asInt()).isEqualTo(400);
+        assertThat(fine.get("licenceMonthsMax").asInt()).isEqualTo(12);
+        assertThat(fine.get("detentionDaysMax").asInt()).isEqualTo(30);
+        // Every call the service made has a result: the model sees no call without one.
+        for (JsonNode c : calls) assertThat(toolResultOrNull(first, c.get("id").asText())).as(c.get("id").asText()).isNotNull();
+    }
+
+    /** A chunk's stored embedding: a question asked as if it were that provision. */
+    static String stored(String chunkId) {
+        return owner().sql("SELECT embedding::text FROM chunk WHERE chunk_id = :id")
+                .param("id", chunkId).query(String.class).single();
     }
 
     static String searchedFor(JsonNode req) throws IOException {
@@ -448,12 +496,12 @@ class ChatFlowDbTest {
 
     static ObjectNode reply(JsonNode req) throws IOException {
         // The model's own tool results: not the service's search with the
-        // question, nor its deadlines for what that search found.
+        // question, nor its deadlines and fines for what that search found.
         long own = 0;
         for (JsonNode m : req.get("messages")) {
             String id = m.path("tool_call_id").asText();
             if ("tool".equals(m.path("role").asText()) && !id.equals(ChatService.QUESTION_SEARCH)
-                    && !id.startsWith(ChatService.FOUND_DEADLINES)) own++;
+                    && !id.startsWith(ChatService.FOUND_DEADLINES) && !id.startsWith(ChatService.FOUND_PENALTY)) own++;
         }
         boolean serviceSearched = toolResultOrNull(req, ChatService.QUESTION_SEARCH) != null;
         // No search yet: the service's failed. The model searches itself.
@@ -495,19 +543,29 @@ class ChatFlowDbTest {
         opt.put("deadlineId", appeal.get("id").asLong());
         opt.putArray("citationChunkIds").add(appeal.get("chunkId").asText());
         ArrayNode citations = a.putArray("citations");
+        // First the provision the answer is about: the chunk of the article
+        // that holds the part whose fine it asked for. The fine shown is that
+        // of the first provision cited that has one, for the part cited.
+        ObjectNode fined = citations.addObject();
+        String ofPart5 = article.get(0).get("chunkId").asText();
+        for (JsonNode ch : article) {
+            if (mn.police.assistant.retrieval.Chunk.numbersIn(ch.get("text").asText()).contains("5")) {
+                ofPart5 = ch.get("chunkId").asText();
+                break;
+            }
+        }
+        fined.put("chunkId", ofPart5);
+        fined.put("part", "5");
+        fined.put("whyRelevant", "Согтуугаар жолоодсон тохиолдол.");
+        // Then the first hit, by the last part or item in its text: not the chunk's first.
         ObjectNode c = citations.addObject();
         c.put("chunkId", chunk);
         c.put("lawId", "zorchil");
         c.put("article", "14.7");
-        // The last part or item in the hit's text: not the chunk's first.
         List<String> parts = mn.police.assistant.retrieval.Chunk.numbersIn(hits.get(0).get("text").asText());
         if (!parts.isEmpty()) c.put("part", parts.get(parts.size() - 1));
         c.put("quote", "…");
         c.put("whyRelevant", "…");
-        ObjectNode fined = citations.addObject();
-        fined.put("chunkId", article.get(0).get("chunkId").asText());
-        fined.put("part", "5");
-        fined.put("whyRelevant", "Согтуугаар жолоодсон тохиолдол.");
         a.put("confidence", "MEDIUM");
         a.putNull("escalation");
         a.put("disclaimer", "загвар өөрөө бичсэн текст");

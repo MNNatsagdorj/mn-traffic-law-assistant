@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import mn.police.assistant.faq.FaqService;
 import mn.police.assistant.qalog.QaLogWriter;
+import mn.police.assistant.retrieval.Chunk;
 import mn.police.assistant.retrieval.LatinMongolian;
 import mn.police.assistant.tools.LawTools;
 import mn.police.assistant.tools.ProcedureTools;
@@ -31,6 +32,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -88,8 +90,8 @@ public class ChatService {
         5. Ажлын өдөр ба хоногийг ялгаж хэлнэ. "Ажлын таван өдөр" гэдэг нь
            "таван хоног" биш.
         6. СОНГОЛТУУДЫГ танилцуулна, аль нэгийг нь СОНГОЖ ӨГӨХГҮЙ. "Та гомдол
-           гаргах нь зөв" гэж хэлэхгүй. Оронд нь "Гомдол гаргах боломжтой,
-           хугацаа нь X хоног, ийм зардалтай" гэж тайлбарлана. Хэргийн
+           гаргах нь зөв" гэж хэлэхгүй. Оронд нь "Гомдол гаргах боломжтой"
+           гэж сонголт болгон танилцуулна. Хэргийн
            нөхцөлд тулгуурласан хууль зүйн зөвлөгөө өгөхгүй.
         7. Албан ёсны журам хэрэгтэй бол getProcedure дуудна. Олдохгүй бол
            алхмуудыг зохиохгүй, олдсонгүй гэж хэлнэ.
@@ -538,6 +540,17 @@ public class ChatService {
     /** The ids of its getDeadlines calls for what that search found, the kind after it. */
     static final String FOUND_DEADLINES = "deadlines_found_";
 
+    /** The ids of its calculatePenalty calls for the parts that search found, numbered. */
+    static final String FOUND_PENALTY = "penalty_found_";
+
+    /**
+     * How many of those calls: the fines of the first hits that have one.
+     * Handed the fines of all five hits (14.7 part 5, 27.10 part 5 and 27.2
+     * of the criminal code, 14.11 part 4), the 4B listed all four as the
+     * cost of an appeal (2026-12-25).
+     */
+    static final int FOUND_FINES = 2;
+
     /**
      * The question, then a searchLaw call with the question itself as the
      * query and what it returned, as if the model had made it. The model goes
@@ -568,6 +581,16 @@ public class ChatService {
      * deadline to give: it could not write the five working days the
      * provision it cited sets, since a duration no tool returned is refused.
      * The deadlines come from the table, as when the model asks for them.
+     *
+     * <p>Then, for each hit that shows one part (Зөрчлийн тухай хууль is cut
+     * one part per chunk, README item 40), a calculatePenalty call for that
+     * part, as an individual, and what it returned, when it returned a
+     * range: for the first {@link #FOUND_FINES} that have one. The 4B did
+     * not call calculatePenalty either: asked about drunk driving it found
+     * 14.7 part 5, had no fine to give, and wrote out a
+     * licence term of its own, which was refused (README item 40). A hit
+     * that shows several parts gets none: which of them is meant is the
+     * model's to say, and a range over all of them says nothing.
      */
     List<Message> conversation(String question, ToolLedger ledger, Consumer<List<LawTools.SearchHit>> found) {
         UserMessage asked = new UserMessage(question);
@@ -599,6 +622,29 @@ public class ChatService {
             // The calls made so far stand, each with its result; the model may
             // still ask for deadlines.
             log.warn("deadlines of what the search found not looked up: {}", e.getClass().getSimpleName());
+        }
+        try {
+            int n = 0;
+            java.util.Set<String> looked = new java.util.HashSet<>();
+            for (LawTools.SearchHit h : hits) {
+                if (n == FOUND_FINES) break;
+                String part = Chunk.onlyPart(h.text());
+                if (part == null || !looked.add(h.lawId() + " " + h.article() + " " + part)) continue;
+                AnswerContract.PenaltyRange penalty =
+                        lawTools.calculatePenalty(h.lawId(), h.article(), "individual", part, context);
+                if (penalty == null) continue;
+                Map<String, String> args = new LinkedHashMap<>();
+                args.put("law", h.lawId());
+                args.put("article", h.article());
+                args.put("subject", "individual");
+                args.put("part", part);
+                String id = FOUND_PENALTY + (++n);
+                calls.add(new AssistantMessage.ToolCall(id, "function", "calculatePenalty", JsonParser.toJson(args)));
+                results.add(new ToolResponseMessage.ToolResponse(id, "calculatePenalty", JsonParser.toJson(penalty)));
+            }
+        } catch (RuntimeException e) {
+            // As for the deadlines: what was looked up stands, the model may ask.
+            log.warn("fines of what the search found not looked up: {}", e.getClass().getSimpleName());
         }
         AssistantMessage call = AssistantMessage.builder().content("").toolCalls(List.copyOf(calls)).build();
         ToolResponseMessage result = ToolResponseMessage.builder().responses(List.copyOf(results)).build();

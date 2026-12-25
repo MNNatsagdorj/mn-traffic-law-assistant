@@ -102,6 +102,75 @@ class AnswerValidatorTest {
                 List.of(cite("zorchil_shalgan:1.12")), "…"), l).answer().penalty()).isNull();
     }
 
+    @Test
+    void ofTwoPartsOfOneArticleThePenaltyShownIsThePartCited() {
+        // The service asks for the fine of each part its search found: drunk
+        // driving (part 5) and, found with it, the phone at the wheel (part 22).
+        PenaltyRange phone = new PenaltyRange(20, 20, 20_000L, 20_000L,
+                false, null, null, null, null, "individual", false);
+        var l = new ToolLedger(null);
+        l.sawChunks(List.of("zorchil:14.7:p5", "zorchil:14.7:p22", "zorchil:14.7:p1"));
+        l.penalty("zorchil", "14.7", "5", DRUNK, 1000);
+        l.penalty("zorchil", "14.7", "22", phone, 1000);
+
+        // By the chunk cited, not the call made last.
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p5")), "…"), l).answer().penalty()).isEqualTo(DRUNK);
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p22")), "…"), l).answer().penalty()).isEqualTo(phone);
+        // The part a citation names (kept when the text returned has it,
+        // asRecorded) comes before its chunk's; an item is its part.
+        assertThat(AnswerValidator.penaltyFor(
+                List.of(new Citation("zorchil:14.7:p22", "zorchil", "14.7", "5.3", "…", "…")), l)).isEqualTo(DRUNK);
+        // No call for the part cited: the last for the article, as before.
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().penalty()).isEqualTo(phone);
+        // A call for an item (the model's "5.3") is a call for its part.
+        var m = new ToolLedger(null);
+        m.sawChunks(List.of("zorchil:14.7:p5"));
+        m.penalty("zorchil", "14.7", "5.3", DRUNK, 1000);
+        m.penalty("zorchil", "14.7", "22", phone, 1000);
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p5")), "…"), m).answer().penalty()).isEqualTo(DRUNK);
+    }
+
+    @Test
+    void ofSeveralProvisionsWithAFineThePenaltyShownIsTheFirstCited() {
+        // What the 4B cited asked about drunk driving (2026-12-25), each with
+        // the fine the service looked up: 27.2 of the criminal code, the
+        // last, is about railways.
+        PenaltyRange crime = new PenaltyRange(14_000, 14_000, 14_000_000L, 14_000_000L,
+                true, 12, 36, null, null, "unknown", false);
+        PenaltyRange railway = new PenaltyRange(27_000, 27_000, 27_000_000L, 27_000_000L,
+                false, null, null, null, null, "unknown", false);
+        var l = new ToolLedger(null);
+        l.penalty("zorchil", "14.7", "5", DRUNK, 1000);
+        l.penalty("eruugiin", "27.10", "5", crime, 1000);
+        l.penalty("eruugiin", "27.2", "1", railway, 1000);
+        Citation drunk = new Citation("zorchil:14.7:p5", "zorchil", "14.7", "5", "…", "…");
+        Citation afterLosingTheLicence = new Citation("eruugiin:27.10:p5", "eruugiin", "27.10", "5", "…", "…");
+        Citation railways = new Citation("eruugiin:27.2", "eruugiin", "27.2", "1", "…", "…");
+
+        assertThat(AnswerValidator.penaltyFor(List.of(drunk, afterLosingTheLicence, railways), l)).isEqualTo(DRUNK);
+        assertThat(AnswerValidator.penaltyFor(List.of(afterLosingTheLicence, drunk), l)).isEqualTo(crime);
+        // A first citation with no fine asked for is passed over.
+        Citation noFine = new Citation("zorchil_shalgan:7.7", "zorchil_shalgan", "7.7", null, "…", "…");
+        assertThat(AnswerValidator.penaltyFor(List.of(noFine, railways, drunk), l)).isEqualTo(railway);
+        assertThat(AnswerValidator.penaltyFor(List.of(noFine), l)).isNull();
+    }
+
+    @Test
+    void thePartCitedIsTheCitationsElseItsChunks() {
+        assertThat(AnswerValidator.partCited(new Citation("zorchil:14.7:p5", null, null, null, null, null))).isEqualTo("5");
+        assertThat(AnswerValidator.partCited(new Citation("zorchil:14.7:p5", null, null, "6", null, null))).isEqualTo("6");
+        assertThat(AnswerValidator.partCited(new Citation("zorchil:14.7:p5", null, null, " 5.3 ", null, null))).isEqualTo("5");
+        // A second chunk of one part (-2), and one that opens at an item.
+        assertThat(AnswerValidator.partCited(new Citation("zorchil:11.33:p4-2", null, null, null, null, null))).isEqualTo("4");
+        assertThat(AnswerValidator.partCited(new Citation("zorchil:13.10:p5.4", null, null, "", null, null))).isEqualTo("5");
+        assertThat(AnswerValidator.partCited(new Citation("zorchil_shalgan:7.7", null, null, null, null, null))).isNull();
+        assertThat(AnswerValidator.partCited(new Citation(null, null, null, null, null, null))).isNull();
+    }
+
     static Deadline deadline(long id, String kind, int days) {
         return new Deadline(id, kind, days, "day", "calendar", null, null, "zorchil_shalgan:1.12");
     }
