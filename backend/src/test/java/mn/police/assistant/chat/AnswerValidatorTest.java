@@ -26,7 +26,7 @@ class AnswerValidatorTest {
     @BeforeEach
     void tools() {
         ledger = new ToolLedger(null);
-        ledger.sawChunks(List.of("zorchil:14.7:p1", "zorchil:14.7:p7"));
+        ledger.sawChunks(List.of("zorchil:14.7:p1", "zorchil:14.7:p5", "zorchil:14.7:p7"));
         ledger.penalty("zorchil", "14.7", "5", DRUNK, 1000);
         ledger.deadlines(List.of(APPEAL));
     }
@@ -58,7 +58,7 @@ class AnswerValidatorTest {
         Deadline invented = new Deadline(0L, "pay_fine", 50000, "төгрөг", "calendar", null, null, null);
         var r = AnswerValidator.validate(answer(zeros, List.of(invented),
                 List.of(appealOption("Ажлын 5 өдрийн дотор, зардалгүй")),
-                List.of(cite("zorchil:14.7:p1")),
+                List.of(cite("zorchil:14.7:p5")),
                 "Согтуугаар жолоодсон тохиолдолд 400 нэгж буюу 400 000 төгрөгөөр торгоно."), ledger);
 
         assertThat(r.reason()).isNull();
@@ -69,7 +69,7 @@ class AnswerValidatorTest {
         PenaltyRange inflated = new PenaltyRange(500, 500, 500_000L, 500_000L,
                 true, 12, 12, null, null, "individual", false);
         assertThat(AnswerValidator.validate(answer(inflated, List.of(), null,
-                List.of(cite("zorchil:14.7:p1")), "…"), ledger).answer().penalty()).isEqualTo(DRUNK);
+                List.of(cite("zorchil:14.7:p5")), "…"), ledger).answer().penalty()).isEqualTo(DRUNK);
     }
 
     @Test
@@ -90,14 +90,17 @@ class AnswerValidatorTest {
         PenaltyRange elsewhere = new PenaltyRange(50, 50, 50_000L, 50_000L,
                 false, null, null, null, null, "individual", false);
         var l = new ToolLedger(null);
-        l.sawChunks(List.of("zorchil:14.7:p1", "zorchil:14.8:p1", "zorchil_shalgan:1.12"));
+        l.sawChunks(List.of("zorchil:14.7:p1", "zorchil:14.7:p5", "zorchil:14.8:p1", "zorchil_shalgan:1.12"));
         l.penalty("zorchil", "14.7", null, wholeArticle, 1000);
         l.penalty("zorchil", "14.8", null, elsewhere, 1000);
         l.penalty("zorchil", "14.7", "5", DRUNK, 1000);
 
-        // Of the ranges for the cited article, the one asked for last.
+        // Of the ranges for the cited article, the whole article's: part 5's
+        // is another offence's.
         assertThat(AnswerValidator.validate(answer(null, List.of(), null,
-                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().penalty()).isEqualTo(DRUNK);
+                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().penalty()).isEqualTo(wholeArticle);
+        assertThat(AnswerValidator.validate(answer(null, List.of(), null,
+                List.of(cite("zorchil:14.7:p5")), "…"), l).answer().penalty()).isEqualTo(DRUNK);
         assertThat(AnswerValidator.validate(answer(null, List.of(), null,
                 List.of(cite("zorchil:14.8:p1")), "…"), l).answer().penalty()).isEqualTo(elsewhere);
         // None for a cited article: none shown.
@@ -125,9 +128,10 @@ class AnswerValidatorTest {
         // asRecorded) comes before its chunk's; an item is its part.
         assertThat(AnswerValidator.penaltyFor(
                 List.of(new Citation("zorchil:14.7:p22", "zorchil", "14.7", "5.3", "…", "…")), l)).isEqualTo(DRUNK);
-        // No call for the part cited: the last for the article, as before.
+        // No call for the part cited: none. The phone's fine is another
+        // offence's, which the last call for the article was.
         assertThat(AnswerValidator.validate(answer(null, List.of(), null,
-                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().penalty()).isEqualTo(phone);
+                List.of(cite("zorchil:14.7:p1")), "…"), l).answer().penalty()).isNull();
         // A call for an item (the model's "5.3") is a call for its part.
         var m = new ToolLedger(null);
         m.sawChunks(List.of("zorchil:14.7:p5"));
@@ -160,6 +164,44 @@ class AnswerValidatorTest {
         Citation noFine = new Citation("zorchil_shalgan:7.7", "zorchil_shalgan", "7.7", null, "…", "…");
         assertThat(AnswerValidator.penaltyFor(List.of(noFine, railways, drunk), l)).isEqualTo(railway);
         assertThat(AnswerValidator.penaltyFor(List.of(noFine), l)).isNull();
+    }
+
+    @Test
+    void aProvisionWhoseFineWasNotLookedUpGetsNoneNotAnotherOffences() {
+        // A red light (2026-12-25): 14.7 part 23 has no row, so the service
+        // looked up the fines of parts 16 (sirens) and 14 (brakes) found with
+        // it, and part 14's 25 units were shown for it.
+        PenaltyRange sirens = new PenaltyRange(100, 100, 100_000L, 100_000L,
+                false, null, null, null, null, "individual", false);
+        PenaltyRange brakes = new PenaltyRange(25, 25, 25_000L, 25_000L,
+                false, null, null, null, null, "individual", false);
+        var l = new ToolLedger(null);
+        l.sawChunk("zorchil:14.7:p23", "14.7 дугаар зүйл. Х\n23.Жолооч гэрлэн, эсхүл зохицуулагчийн дохиог зөрчин"
+                + " замын хөдөлгөөнд оролцсон бол хүнийг хорин нэгжтэй хэмжээний тэнцэх хэмжээний төгрөгөөр торгоно.");
+        l.sawChunk("zorchil:14.7:p16", "14.7 дугаар зүйл. Х\n16.… бол хүнийг нэг зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.");
+        l.sawChunk("durem:8.9", "8.9. Гэрэл дохио нь дараахь утгатай байна:");
+        l.penalty("zorchil", "14.7", "16", sirens, 1000);
+        l.penalty("zorchil", "14.7", "14", brakes, 1000);
+        Citation redLight = new Citation("zorchil:14.7:p23", "zorchil", "14.7", "23", "…", "…");
+        Citation siren = new Citation("zorchil:14.7:p16", "zorchil", "14.7", "16", "…", "…");
+        Citation rule = new Citation("durem:8.9", "durem", "8.9", null, "…", "…");
+
+        assertThat(AnswerValidator.penaltyFor(List.of(redLight), l)).isNull();
+        // Nor the next provision's: the one the answer is about sets a fine of its own.
+        assertThat(AnswerValidator.penaltyFor(List.of(redLight, siren), l)).isNull();
+        assertThat(AnswerValidator.penaltyFor(List.of(rule, redLight, siren), l)).isNull();
+        // A rule sets none and is passed over; the part cited has its own.
+        assertThat(AnswerValidator.penaltyFor(List.of(rule, siren, redLight), l)).isEqualTo(sirens);
+
+        // Its fine in another law, not looked up, is not the next one's either.
+        var m = new ToolLedger(null);
+        m.sawChunk("eruugiin:27.10:p5", "27.10 дугаар зүйл. Х\n5.… хоёр мянга долоон зуун нэгжээс арван дөрвөн мянган"
+                + " нэгжтэй тэнцэх хэмжээний төгрөгөөр торгох …");
+        m.penalty("zorchil", "14.7", "5", DRUNK, 1000);
+        Citation crime = new Citation("eruugiin:27.10:p5", "eruugiin", "27.10", "5", "…", "…");
+        Citation drunk = new Citation("zorchil:14.7:p5", "zorchil", "14.7", "5", "…", "…");
+        assertThat(AnswerValidator.penaltyFor(List.of(crime, drunk), m)).isNull();
+        assertThat(AnswerValidator.penaltyFor(List.of(drunk, crime), m)).isEqualTo(DRUNK);
     }
 
     @Test
@@ -226,7 +268,7 @@ class AnswerValidatorTest {
                 List.of(costing("Гомдол гаргах", "400,000 төгрөг"), costing("Торгууль төлөх", "Торгууль 400 нэгж"),
                         costing("Төлөх", "дөрвөн зуун мянган төгрөг"), costing("Шүүхэд хандах", "Зардалгүй"),
                         costing("Хугацаа", "Ажлын 5 өдрийн дотор")),
-                List.of(cite("zorchil:14.7:p1")), "…"), ledger);
+                List.of(cite("zorchil:14.7:p5")), "…"), ledger);
 
         assertThat(r.reason()).isNull();
         // The options stay, without the amount; a cost of time or of none is kept.

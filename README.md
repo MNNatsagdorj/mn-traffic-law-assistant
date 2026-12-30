@@ -2251,7 +2251,7 @@ the penalty parser.
     units, for someone who gets 400 under 14.7. Now such a provision comes
     after the others found unless the question says the licence was taken
     (хасуулсан, хасагдаад, хураалгасан, хасалттай) or that it is again
-    (дахин, давтан, хоёр дахь, өмнө нь) (`PriorSanction`, in
+    (дахин, давтан, хоёр дахь, өмнө нь) (`ParticularCase`, in
     `HybridRetriever.search`). It is not left out: with five hits asked for
     it is the fifth, and the model still sees it. Its subject, "эрхээ
     хасуулсан хүн", is in no other chunk.
@@ -2279,9 +2279,111 @@ the penalty parser.
     offenders worded otherwise would not be noticed.
 
     Checked:
-    - `PriorSanctionTest`: the crime last and the others in order, kept
-      where the question says taken or again, "хасуулах уу?" not counted,
-      and the search putting it last of the hits asked for;
+    - `ParticularCaseTest` (`PriorSanctionTest` then, item 48): the crime
+      last and the others in order, kept where the question says taken or
+      again, "хасуулах уу?" not counted, and the search putting it last of
+      the hits asked for;
+    - the whole suite.
+48. **Through a red light did not find 14.7 part 23.** People write
+    "улаан гэрлээр гарсан"; the law, "Жолооч гэрлэн, эсхүл зохицуулагчийн
+    дохиог зөрчин замын хөдөлгөөнд оролцсон" (20 units). Searched as typed,
+    "гэрэл" found a car's lights: 14.7 parts 14 (brakes and lamps), 16 (a
+    vehicle fitted with forbidden sirens and lights), 41 (headlights).
+    Three changes:
+    - `LawWords`: a red light ("улаан гэр…", "улаанаар", "улаанд") or a
+      signal broken ("дохио… зөрч…") is searched in part 23's words as
+      well. Not the yellow or the green: what they allow is Дүрэм 8.9 and
+      8.19's, asked more than fined.
+    - The search in the law's words counts twice the question's
+      (`HybridRetriever.LAW_WORDS_WEIGHT`). At the same weight, what the
+      question's own words found came before what only the law's words
+      did.
+    - `PriorSanction` is now `ParticularCase`, with a second case: 14.7
+      parts 16 and 17 (sirens; not giving way to a vehicle using them) come
+      last unless the question names sirens, an ambulance, priority. They
+      were first for the commonest wording, and part 16's 100 units were
+      shown.
+
+    On 10 wordings written to tune on, 6 written before any change, and 6
+    about the light rules as a control; five hits, as the chat searches:
+
+    | | Before | After |
+    |---|---|---|
+    | part 23 first: to tune on, held back | 0, 1 | 5, 2 |
+    | part 23 among the first five: to tune on, held back | 3, 1 | 8, 3 |
+    | control: a rule of Дүрэм 8 first, among the five | 4, 6 | 4, 6 |
+
+    The weight helps the drunk-driving questions too (item 47's 52): the
+    right provision first for 22, 7 and 5 of the three sets, now 25, 8 and
+    8; among the first five 27, 7, 10, now 27, 9, 11. The benchmark:
+    answerable R@1 31 → 33, R@5 41 → 42; procedural R@1 9 → 10, R@5 13.
+    The weight was chosen from 1, 1.5 and 2 on all the sets' totals, and
+    the six held back were read before the second case was added: none of
+    them stands apart from this change now.
+
+    Not fixed by this: three of the 22 light questions still find nothing
+    of 14.7 ("Гэрэл улаан болсон хойно", "Улаан асаж байхад", a
+    controller's "зогс" not obeyed), and for three part 14 (brakes and
+    lamps) comes first, part 23 second.
+
+    Checked:
+    - `LawWordsTest`: red-light and signal wordings, not the yellow, the
+      green, Улаанбаатар or a red car;
+    - `HybridRetrieverTest`: what the law's words found second comes before
+      what the question's found first;
+    - `ParticularCaseTest`: the sirens last unless named, a rule that names
+      such vehicles not a case, each case on its own;
+    - the whole suite.
+49. **The model is shown the law with its amounts hidden.** A fine is
+    calculatePenalty's to give (rule 3); the law text the 4B was handed
+    has one in every sanction, and it read them out: "тавин нэгжтэй" (14.7
+    part 48, not looked up), "100 төгрөг" for part 16's 100 units. A
+    question the reader asked five times was refused four times that way.
+    What searchLaw and getArticle return to the model now has each amount's
+    number replaced by "…", the unit left ("хүнийг … нэгжтэй тэнцэх
+    хэмжээний төгрөгөөр торгоно"; `NumberWords.withoutAmounts`,
+    `LawTools.forModel`). The page and a citation's quote are served from
+    the law's own words (`LawTools.search`, the ledger), as before.
+    Durations are left: a licence term read out of 27.10 part 5 ("гурван
+    жил") was still refused.
+
+    Checked:
+    - `NumberWordsTest`: amounts in words, ranges, money in digits; not a
+      part's number, not a duration;
+    - `LawToolsTest`: the model's hits hidden, the page's and the ledger's
+      as the law has them, cited the same;
+    - `ChatFlowDbTest`: no amount in any hit the model is sent;
+    - the whole suite.
+50. **Another offence's fine was shown.** 14.7 part 23 had no row: the law
+    prints "хорин нэгжтэй хэмжээний тэнцэх хэмжээний", and the parser looked
+    for "нэгжтэй тэнцэх хэмжээний". Asked about a red light, the service
+    looked up the fines of the other parts found, and the fine shown for
+    part 23 was the last of them, part 14's 25 units (brakes). Two fixes:
+    - `AnswerValidator.penaltyFor`: a part cited gets its own call, or one
+      for its whole article, or none. When the provision cited first sets
+      a fine that was not looked up, the next provision's is not shown
+      either. A rule of Дүрэм, which sets none, is passed over as before.
+    - `penalties.py` reads the law's two typos ("хэмжээний тэнцэх",
+      "тэмцэх"): 14.7 part 23 (20 units) and 6.20 part 13 (300) have rows
+      now. Loaded with `embed_load.py --skip-embed`: the corpus and the
+      database held the same 2,675 chunks, so only the penalty and
+      deadline rows were written again (2,426 → 2,428; none had been
+      reviewed). The third part with "нэгжтэй" and no row, 3.4 part 2, is
+      the law's general range, left out on purpose.
+
+    Asked on Ollama, with all three items: of five questions, the
+    signal, the camera and the yellow light were answered, with part 23's
+    20 units for the first two. The commonest red-light wording was
+    refused three times in three, within 6 seconds: handed the fines of
+    parts 23 and 14, the 4B wrote "25 төгрөг", part 14's units as
+    төгрөг. Answered, its prose was often poor: a phrase repeated a dozen
+    times, the system prompt's example question as a summary.
+
+    Checked:
+    - `AnswerValidatorTest`: no other part's fine, nor the next
+      provision's after one with its own; the fixtures that cited part 1
+      for part 5's fine cite part 5;
+    - `python penalties.py`: the two typos;
     - the whole suite.
 
 Not fixed yet: on every profile but "cpu" `searchLaw` still hands back eight
@@ -2305,7 +2407,10 @@ qa and an official account. On Ollama the 4B's answers are
 short now but often poor (item 39): its reading of Дүрэм 2.1 is garbled,
 so the licence questions want a reviewed answer. Handed the
 fine (item 41), the 4B still misreads it: it wrote "400 төгрөг" for 400
-units, and the answer was refused. A hit that shows several parts gets no
+units, and "25 төгрөг" for a red light, the second fine it was handed
+(item 50), and the answers were refused. A copy of the law in the answer
+shows "…" where the amount is (item 49), and a phrase repeated many times
+is served. A hit that shows several parts gets no
 fine looked up. A question about refusing the breath test rarely finds
 Зөрчлийн тухай хууль 14.7 part 5 or Эрүүгийн хууль 27.10 part 5 among the
 first five (item 46). Some articles that an

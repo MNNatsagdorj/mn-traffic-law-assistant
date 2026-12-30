@@ -664,7 +664,9 @@ public class ChatService {
      * <p>A question typed in Latin letters is searched in Cyrillic
      * ({@link LatinMongolian#asSearched}), every question starting with a
      * capital, and the call shows the model that spelling.
-     * What was found goes to {@code found} as well, when there is any.
+     * What was found goes to {@code found} as well, when there is any, as
+     * the law has it; the model is shown it with its amounts hidden
+     * ({@link LawTools#forModel}).
      *
      * <p>Left to the model, the first search went wrong two ways (Qwen3-4B on
      * the GPU, 2026-12-24). It rewrote the query and lost the answer: asked
@@ -702,7 +704,7 @@ public class ChatService {
         List<LawTools.SearchHit> hits;
         try {
             query = latin.asSearched(question);
-            hits = lawTools.searchLaw(query, null, context);
+            hits = lawTools.search(query, null, context);
         } catch (RuntimeException e) {
             log.warn("search with the question failed: {}", e.getClass().getSimpleName());
             return List.of(asked);
@@ -712,7 +714,9 @@ public class ChatService {
         List<ToolResponseMessage.ToolResponse> results = new ArrayList<>();
         calls.add(new AssistantMessage.ToolCall(QUESTION_SEARCH, "function", "searchLaw",
                 JsonParser.toJson(Map.of("query", query))));
-        results.add(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw", JsonParser.toJson(hits)));
+        // The page reads the law's words; the model, as searchLaw shows them.
+        results.add(new ToolResponseMessage.ToolResponse(QUESTION_SEARCH, "searchLaw",
+                JsonParser.toJson(LawTools.forModel(hits))));
         try {
             for (String kind : procedureTools.kindsIn(hits.stream().map(LawTools.SearchHit::chunkId).toList())) {
                 List<AnswerContract.Deadline> deadlines = procedureTools.getDeadlines(kind, null, context);

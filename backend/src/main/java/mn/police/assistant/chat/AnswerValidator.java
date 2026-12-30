@@ -359,21 +359,42 @@ public final class AnswerValidator {
      * drunk driving, the 4B cited 14.7 part 5, then 27.10 part 5 and 27.2 of
      * the criminal code (railways), and the last of those, 27 000 units, was
      * shown (2026-12-25). Of the calls for the provision, one for the part
-     * cited (the citation's, else its chunk's, zorchil:14.7:p5), else the
-     * last: two parts of 14.7 found together are two calls for 14.7.
+     * cited (the citation's, else its chunk's, zorchil:14.7:p5), else one for
+     * its whole article: two parts of 14.7 found together are two calls for
+     * 14.7.
+     *
+     * <p>Another part's call is another offence's fine, and none is shown:
+     * 14.7 part 23 (a red light) has no row, and for it part 14's (brakes,
+     * 25 units) was shown, the last call for 14.7 (README item 50). Nor the
+     * next provision's, when the one cited first sets a fine of its own,
+     * which was not looked up. A provision that sets none (a rule of Дүрэм)
+     * is passed over, as before.
      */
     static PenaltyRange penaltyFor(List<Citation> cited, ToolLedger ledger) {
         for (Citation c : cited) {
             String part = partCited(c);
-            PenaltyRange last = null, ofPart = null;
+            PenaltyRange last = null, ofPart = null, ofArticle = null;
             for (ToolLedger.PenaltyCall call : ledger.penaltyCalls()) {
                 if (!Objects.equals(call.law(), c.lawId()) || !Objects.equals(call.article(), c.article())) continue;
                 last = call.range();
-                if (part != null && part.equals(topLevel(call.part()))) ofPart = call.range();
+                String called = topLevel(call.part());
+                if (called == null) ofArticle = call.range();
+                else if (called.equals(part)) ofPart = call.range();
             }
-            if (last != null) return ofPart != null ? ofPart : last;
+            if (part == null) {
+                if (last != null) return last;
+                continue;
+            }
+            if (ofPart != null) return ofPart;
+            if (ofArticle != null) return ofArticle;
+            if (last != null || setsAFine(ledger.chunkText(c.chunkId()).orElse(null))) return null;
         }
         return null;
+    }
+
+    /** True when {@code text} names an amount in words, as the law writes a fine ("хорин нэгжтэй"). */
+    static boolean setsAFine(String text) {
+        return text != null && NumberWords.figures(text).stream().anyMatch(f -> f.kind() != NumberWords.Kind.DURATION);
     }
 
     /** The part a citation names, as a part ("5" of "5.3"), else its chunk's; null when neither. */

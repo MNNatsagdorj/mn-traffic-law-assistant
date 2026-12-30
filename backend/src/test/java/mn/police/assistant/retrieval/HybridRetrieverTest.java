@@ -48,8 +48,9 @@ class HybridRetrieverTest {
         when(chunks.nearest(eq("[2]"), any(), anyInt())).thenReturn(List.of(chunk("b"), chunk("p5")));
         var r = new HybridRetriever(chunks, embeddings);
 
-        // Found by both first, then by one of them.
-        assertThat(r.search(asked, null, 3)).extracting(Chunk::chunkId).containsExactly("b", "a", "p5");
+        // Found by both first, then what the law's words found, which count
+        // twice: p5 second in them comes before a first in the question's.
+        assertThat(r.search(asked, null, 3)).extracting(Chunk::chunkId).containsExactly("b", "p5", "a");
 
         // A question that names no offence is searched once, as typed.
         when(embeddings.embedQuery("Хурдны хязгаар хэд вэ?")).thenReturn("[1]");

@@ -157,6 +157,24 @@ class ChatFlowDbTest {
         assertThat(M.readTree(searched.get("function").get("arguments").asText()).get("query").asText())
                 .isEqualTo("Согтуу жолоодоод баригдсан. {x} Хэд вэ?");
         assertThat(toolResult(first, ChatService.QUESTION_SEARCH)).isNotEmpty();
+        // Shown the law with its amounts hidden, in every round: a fine is
+        // calculatePenalty's (LawTools.forModel). The page is shown it as it is.
+        int hidden = 0;
+        for (JsonNode req : requests) {
+            for (JsonNode m : req.get("messages")) {
+                if (!"tool".equals(m.path("role").asText())) continue;
+                JsonNode result = M.readTree(m.get("content").asText());
+                if (!result.isArray()) continue;
+                for (JsonNode h : result) {
+                    if (!h.has("text")) continue;
+                    String text = h.get("text").asText();
+                    assertThat(NumberWords.figures(text)).as(h.path("chunkId").asText())
+                            .allMatch(f -> f.kind() == NumberWords.Kind.DURATION);
+                    if (text.contains(NumberWords.HIDDEN + " нэгж")) hidden++;
+                }
+            }
+        }
+        assertThat(hidden).as("hits whose amount was hidden").isPositive();
         assertThat(systemText(first)).contains(ChatService.FORMAT).endsWith("/no_think");
         // Every round starts with the same system prompt, whatever the question.
         assertThat(requests).extracting(ChatFlowDbTest::systemText).containsOnly(systemText(first));

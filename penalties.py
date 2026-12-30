@@ -56,8 +56,14 @@ SUBJECT_PATTERNS = [
 # BACKWARDS from here, not by a fixed-width regex window — a window swallows
 # unrelated numerals such as the "нэг" in "нэг жил хүртэл хугацаагаар хасаж"
 # (a one-year licence suspension) and silently inflates the fine.
+#
+# Two of the law's own typos are read as the formula: "нэгжтэй хэмжээний тэнцэх
+# хэмжээний" (Зөрчлийн тухай хууль 14.7 part 23, a red light) and "нэгжтэй
+# тэмцэх хэмжээний" (6.20 part 13). Neither part had a row, and for 14.7 part
+# 23 another part's fine was shown (README item 50).
 ANCHOR_RE = re.compile(
-    r"нэгжтэй\s+тэнц[эе]х\s+хэмж[эе][эе]ний\s+т[өo]гр[өo]г", re.IGNORECASE)
+    r"нэгжтэй\s+(?:хэмж[эе][эе]ний\s+)?т[эе][нм]ц[эе]х\s+хэмж[эе][эе]ний\s+т[өo]гр[өo]г",
+    re.IGNORECASE)
 
 WORD_RE = re.compile(r"[А-Яа-яӨөҮүЁё]+")
 
@@ -272,6 +278,16 @@ if __name__ == "__main__":
          "торгох шийтгэлийн хэмжээ нь хүнд арваас хорин мянган торгуулийн "
          "нэгжтэй тэнцэх хэмжээний төгрөг байна.",
          []),
+        # The law's typos, as printed: 14.7 part 23 and 6.20 part 13.
+        ("үг солигдсон",
+         "23.Жолооч гэрлэн, эсхүл зохицуулагчийн дохиог зөрчин замын хөдөлгөөнд "
+         "оролцсон бол хүнийг хорин нэгжтэй хэмжээний тэнцэх хэмжээний төгрөгөөр "
+         "торгоно.",
+         [("individual", 20)]),
+        ("тэмцэх",
+         "эрүүгийн хариуцлага хүлээлгэхгүйгээр бол хүнийг гурван зуун нэгжтэй "
+         "тэмцэх хэмжээний төгрөгөөр торгоно.",
+         [("individual", 300)]),
     ]
     failed = 0
     for name, text, want in CASES:

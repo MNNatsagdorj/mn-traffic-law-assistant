@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * хоног". A number-word anywhere else ("нэг талаас", "хоёр жолооч") is not a
  * figure whose meaning is known here.
  */
-final class NumberWords {
+public final class NumberWords {
 
     private NumberWords() {}
 
@@ -78,8 +78,45 @@ final class NumberWords {
     private static final Pattern FINE_UNIT = Pattern.compile("нэгж(ийн|ийг|тэй|ээр|ээс|ид)?");
     private static final Pattern MONTH = Pattern.compile("сар(ын|аас|аар|ыг|тай|д)?");
 
-    /** A word and whether only white space parts it from the word before. */
-    private record Word(String text, boolean follows) {}
+    /** A word, lower case, whether only white space parts it from the word before, and where it is. */
+    private record Word(String text, boolean follows, int start, int end) {}
+
+    /** An amount in digits: "12 500 төгрөг" (Даатгалын тухай хууль 10). Not "3.1.төгрөгийн". */
+    private static final Pattern DIGIT_AMOUNT = Pattern.compile(
+            "(?<![\\p{L}\\d.,])\\d(?:[\\d\\u00a0 ]*\\d)?(?:[.,]\\d+)?(?=\\s*(?:төгрөг|нэгж))",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /** What stands in an amount's place in {@link #withoutAmounts}. */
+    static final String HIDDEN = "…";
+
+    /**
+     * {@code text} with the number of every amount, in words or in digits,
+     * replaced by {@link #HIDDEN}, the unit left: "хүнийг … нэгжтэй тэнцэх
+     * хэмжээний төгрөгөөр торгоно", "… нэгжээс … нэгжтэй". The law text as
+     * the model is shown it (LawTools): the fines are calculatePenalty's to
+     * give, and a figure the model reads out of a provision is refused
+     * (README item 49). Durations are left.
+     */
+    public static String withoutAmounts(String text) {
+        if (text == null || text.isEmpty()) return text;
+        List<Word> words = words(text);
+        StringBuilder out = new StringBuilder(text.length());
+        int from = 0;
+        for (int i = 0; i < words.size(); i++) {
+            Kind kind = unit(words.get(i).text());
+            if (kind != Kind.UNITS && kind != Kind.MONEY) continue;
+            int start = runStart(words, i);
+            if (start == i) continue;
+            // "нэг зуугаас хоёр зуун нэгжтэй": the lower end with it.
+            if (joined(words, start) && FROM.containsKey(words.get(start - 1).text())) {
+                start = runStart(words, start - 1);
+            }
+            out.append(text, from, words.get(start).start()).append(HIDDEN);
+            from = words.get(i - 1).end();
+        }
+        out.append(text, from, text.length());
+        return DIGIT_AMOUNT.matcher(out).replaceAll(HIDDEN);
+    }
 
     /** Every figure in {@code text} that is written in words before a unit. */
     static List<Figure> figures(String text) {
@@ -185,12 +222,12 @@ final class NumberWords {
     }
 
     private static List<Word> words(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
         List<Word> out = new ArrayList<>();
-        Matcher m = WORD.matcher(lower);
+        Matcher m = WORD.matcher(text);
         int previousEnd = 0;
         while (m.find()) {
-            out.add(new Word(m.group(), lower.substring(previousEnd, m.start()).isBlank()));
+            out.add(new Word(m.group().toLowerCase(Locale.ROOT), text.substring(previousEnd, m.start()).isBlank(),
+                    m.start(), m.end()));
             previousEnd = m.end();
         }
         return out;

@@ -1,6 +1,7 @@
 package mn.police.assistant.tools;
 
 import mn.police.assistant.chat.AnswerContract.PenaltyRange;
+import mn.police.assistant.chat.NumberWords;
 import mn.police.assistant.chat.ToolLedger;
 import mn.police.assistant.retrieval.Chunk;
 import mn.police.assistant.retrieval.HybridRetriever;
@@ -138,6 +139,15 @@ public class LawTools {
                     "Optional law filter, any of: " + LAW_IDS)
             List<String> laws,
             ToolContext toolContext) {
+        return forModel(search(query, laws, toolContext));
+    }
+
+    /**
+     * What searchLaw finds, in the law's words: what the page shows of it
+     * (ChatService.conversation) and what a citation's quote is served from
+     * (the ledger). The model is shown {@link #forModel} of it.
+     */
+    public List<SearchHit> search(String query, List<String> laws, ToolContext toolContext) {
         ToolLedger ledger = ToolLedger.of(toolContext);
         ledger.step(ToolLedger.Step.SEARCH);
         List<SearchHit> hits = retriever.search(query, laws, searchHits).stream()
@@ -145,6 +155,21 @@ public class LawTools {
                 .toList();
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
         return hits;
+    }
+
+    /**
+     * Hits as the model is shown them: every amount's number hidden
+     * ({@link NumberWords#withoutAmounts}), the rest as the law has it. A
+     * fine is calculatePenalty's to give, and with no row signed off it gives
+     * none: the 4B then read the amount out of the provision ("тавин
+     * нэгжтэй", "100 төгрөг" for a hundred units), and the answer was
+     * refused, four times in five for one question (README item 49).
+     */
+    public static List<SearchHit> forModel(List<SearchHit> hits) {
+        return hits.stream()
+                .map(h -> new SearchHit(h.chunkId(), h.lawId(), h.article(), h.citation(),
+                        NumberWords.withoutAmounts(h.text()), h.lastAmendedYear()))
+                .toList();
     }
 
     @Tool(description = """
@@ -166,9 +191,10 @@ public class LawTools {
                 articleChars).stream()
                 .map(h -> hit(chunks.get(h.chunkId()), h.text()))
                 .toList();
-        // What the model was shown, so a quote is checked against that.
+        // In the law's words, amounts and all, which a quote is checked
+        // against and served from; the model is shown them hidden.
         hits.forEach(h -> ledger.sawChunk(h.chunkId(), h.text()));
-        return hits;
+        return forModel(hits);
     }
 
     /** A chunk as the model is shown it: {@code shown} of its text, cited by the parts in that. */

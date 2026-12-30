@@ -1,10 +1,20 @@
 package mn.police.assistant.tools;
 
+import mn.police.assistant.chat.ToolLedger;
+import mn.police.assistant.retrieval.Chunk;
+import mn.police.assistant.retrieval.HybridRetriever;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.model.ToolContext;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class LawToolsTest {
 
@@ -20,6 +30,34 @@ class LawToolsTest {
         assertThat(LawTools.normalizePart("12¹", "12^1.2")).isEqualTo("2");
         // Garbage matches nothing rather than widening to the whole article.
         assertThat(LawTools.normalizePart("14.7", "тав")).isEmpty();
+    }
+
+    @Test
+    void theModelIsShownTheLawWithItsAmountsHiddenThePageAndTheQuotesAsItIs() {
+        String part23 = "14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих\n"
+                + "23.Жолооч гэрлэн, эсхүл зохицуулагчийн дохиог зөрчин замын хөдөлгөөнд оролцсон бол хүнийг"
+                + " хорин нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.";
+        var chunk = new Chunk("zorchil:14.7:p23", "zorchil", "14.7", "23",
+                "14.7 дугаар зүйл. Замын хөдөлгөөний аюулгүй байдлын тухай хууль зөрчих", part23, null, 0);
+        var retriever = mock(HybridRetriever.class);
+        when(retriever.search(anyString(), any(), anyInt())).thenReturn(List.of(chunk));
+        when(retriever.getArticle("zorchil", "14.7")).thenReturn(List.of(chunk));
+        var tools = new LawTools(retriever, null, true, false, 5, 700, 0);
+        var ledger = new ToolLedger(null);
+        var context = new ToolContext(Map.of(ToolLedger.KEY, ledger));
+
+        String hidden = part23.replace("хорин нэгжтэй", "… нэгжтэй");
+        assertThat(tools.searchLaw("Улаан гэрлээр гарвал", null, context)).extracting(LawTools.SearchHit::text)
+                .containsExactly(hidden);
+        assertThat(tools.getArticle("zorchil", "14.7", context)).extracting(LawTools.SearchHit::text)
+                .containsExactly(hidden);
+        // The page's, and what a citation's quote is served from.
+        assertThat(tools.search("Улаан гэрлээр гарвал", null, context)).extracting(LawTools.SearchHit::text)
+                .containsExactly(part23);
+        assertThat(ledger.chunkText("zorchil:14.7:p23")).contains(part23);
+        // Cited by the parts shown, as before.
+        assertThat(tools.searchLaw("Улаан гэрлээр гарвал", null, context).get(0).citation())
+                .isEqualTo(tools.search("Улаан гэрлээр гарвал", null, context).get(0).citation());
     }
 
     static LawTools.SearchHit hit(String id, int chars) {
@@ -90,7 +128,7 @@ class LawToolsTest {
 
     @Test
     void anExcerptIsCitedByThePartsItShows() {
-        var p1 = new mn.police.assistant.retrieval.Chunk("zorchil:14.7:p1", "zorchil", "14.7", "1",
+        var p1 = new Chunk("zorchil:14.7:p1", "zorchil", "14.7", "1",
                 HEAD.strip(), TEXT, null, 0);
         String shown = LawTools.excerpt(TEXT, "Согтуу жолоодсон бол ямар шийтгэл вэ?", 400);
         assertThat(p1.citationOf(shown)).isEqualTo("14.7 дугаар зүйлийн 5 дахь хэсэг");

@@ -35,6 +35,13 @@ public class HybridRetriever {
 
     private static final int ARM_LIMIT = 50;   // candidates per arm
     private static final int RRF_K = 60;       // standard RRF damping constant
+    /**
+     * The search in the law's words counts twice the question's. The
+     * question's own words find what shares them ("гэрэл" is a car's lights
+     * too: 14.7 parts 14, 16, 41), and at the same weight those came before
+     * the offence only the law's words found (README item 48).
+     */
+    static final double LAW_WORDS_WEIGHT = 2.0;
 
     private final ChunkRepository chunks;
     private final EmbeddingClient embeddings;
@@ -61,19 +68,18 @@ public class HybridRetriever {
 
     /**
      * The query's nearest chunks; when it names an offence in everyday words,
-     * fused with those of the law's words for it ({@link LawWords}), at the
-     * same weight. On 30 wordings of drunk driving and the phone at the
-     * wheel, the provision was among the first five for 22 searched as typed
-     * and 27 fused, first for 7 and 11; on 22 written apart from them, 12 and
-     * 17 among the first five; the benchmark the same or better (README item
-     * 46). Fused, a provision only the law's words find stays low: refusing
-     * the breath test is found little better.
+     * fused with those of the law's words for it ({@link LawWords}), which
+     * count twice ({@link #LAW_WORDS_WEIGHT}). On 30 wordings of drunk
+     * driving and the phone at the wheel, the provision was among the first
+     * five for 22 searched as typed and 27 fused (README item 46); on 10 of a
+     * red light, 3 and 8 (item 48).
      *
-     * <p>Of what is found, a provision for someone whose licence was taken
-     * comes last unless the query says it was ({@link PriorSanction}).
+     * <p>Of what is found, a provision for a particular case (someone whose
+     * licence was taken, a vehicle with sirens) comes last unless the query
+     * names the case ({@link ParticularCase}).
      */
     public List<Chunk> search(String query, List<String> lawFilter, int topK) {
-        return PriorSanction.last(found(query, lawFilter, topK), query);
+        return ParticularCase.last(found(query, lawFilter, topK), query);
     }
 
     private List<Chunk> found(String query, List<String> lawFilter, int topK) {
@@ -84,7 +90,7 @@ public class HybridRetriever {
         String inLawWords = LawWords.of(query);
         if (inLawWords != null) {
             runs.add(denseArm(inLawWords, lawFilter));
-            weights.add(1.0);
+            weights.add(LAW_WORDS_WEIGHT);
         }
         if (lexicalWeight > 0) {
             runs.add(lexicalArm(query, lawFilter));

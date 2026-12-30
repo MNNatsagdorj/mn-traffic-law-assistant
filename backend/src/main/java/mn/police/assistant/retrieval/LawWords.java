@@ -18,7 +18,9 @@ import java.util.regex.Pattern;
  * (permitting a drunk driver onto the road) or the criminal code first, and
  * a question about refusing the breath test nothing of 14.7 at all: the law
  * says "шалгуулахаас зайлсхийсэн", which shares no word with it (README item
- * 46).
+ * 46). Through a red light ("улаан гэрлээр гарсан") is 14.7 part 23, "гэрлэн,
+ * эсхүл зохицуулагчийн дохиог зөрчин", and searched as typed found a car's
+ * lights instead (parts 14, 16, 41; item 48).
  *
  * <p>An offence word starts the second search. A context word ("машин",
  * "үнэмлэх") only joins one: searched alone, "тээврийн хэрэгсэл" finds
@@ -49,6 +51,12 @@ public final class LawWords {
                 "согтуурсан, мансуурсан эсэхийг зохих журмын дагуу шалгуулахаас зайлсхийсэн");
         // 14.7 part 22.
         OFFENCES.put(starting("утас|утсаа|утсаар"), "тээврийн хэрэгсэл жолоодох үед хөдөлгөөнт утас хэрэглэсэн");
+        // 14.7 part 23: through a red light ("улаан гэрлээр", "улаанаар
+        // гарсан"), or a signal broken. Not the yellow or the green: what
+        // they allow is the rules' (Дүрэм 8.9, 8.19), asked more than fined.
+        OFFENCES.put(starting("улаан\\s+гэр|улаанаар|улаан\\s+дээр|улаанд(?!\\p{L})"
+                        + "|дохио\\p{L}*\\s+зөрч|гэр(?:эл|л)\\p{L}*\\s+зөрч"),
+                "Жолооч гэрлэн, эсхүл зохицуулагчийн дохиог зөрчин замын хөдөлгөөнд оролцсон");
         CONTEXT.put(starting("машин"), "тээврийн хэрэгсэл");
         CONTEXT.put(starting("үнэмлэх"), "жолоодох эрх");
     }

@@ -63,4 +63,29 @@ class NumberWordsTest {
     void aDateInWordsIsNotADuration() {
         assertThat(NumberWords.figures("2026 оны арван нэгэн сарын нэгнээс")).isEmpty();
     }
+
+    @Test
+    void anAmountsNumberIsHiddenItsUnitAndTheRestLeft() {
+        assertThat(NumberWords.withoutAmounts("23.Жолооч гэрлэн дохиог зөрчсөн бол хүнийг хорин нэгжтэй тэнцэх"
+                + " хэмжээний төгрөгөөр торгоно."))
+                .isEqualTo("23.Жолооч гэрлэн дохиог зөрчсөн бол хүнийг … нэгжтэй тэнцэх хэмжээний төгрөгөөр торгоно.");
+        // Both the person's and the organisation's; a capital as written.
+        assertThat(NumberWords.withoutAmounts("хүнийг Нэг зуун тавин нэгжтэй, хуулийн этгээдийг нэг мянга таван"
+                + " зуун нэгжтэй тэнцэх хэмжээний төгрөгөөр"))
+                .isEqualTo("хүнийг … нэгжтэй, хуулийн этгээдийг … нэгжтэй тэнцэх хэмжээний төгрөгөөр");
+        // A range, its lower end with "-аас".
+        assertThat(NumberWords.withoutAmounts("хоёр мянга долоон зуун нэгжээс арван дөрвөн мянган нэгжтэй"))
+                .isEqualTo("… нэгжээс … нэгжтэй");
+        assertThat(NumberWords.withoutAmounts("нэг зуугаас хоёр зуун нэгжтэй")).isEqualTo("… нэгжтэй");
+        // Money in words and in digits; not a part's number before "төгрөгийн".
+        assertThat(NumberWords.withoutAmounts("дөрвөн зуун мянган төгрөг")).isEqualTo("… төгрөг");
+        assertThat(NumberWords.withoutAmounts("10.1.1.\"А\" ангиллын тээврийн хэрэгсэлд 12 500 төгрөг;"))
+                .isEqualTo("10.1.1.\"А\" ангиллын тээврийн хэрэгсэлд … төгрөг;");
+        assertThat(NumberWords.withoutAmounts("3.1.төгрөгийн ханшид")).isEqualTo("3.1.төгрөгийн ханшид");
+        // A duration, a number that counts something else, no text.
+        assertThat(NumberWords.withoutAmounts("ажлын таван өдрийн дотор, хоёр жолооч"))
+                .isEqualTo("ажлын таван өдрийн дотор, хоёр жолооч");
+        assertThat(NumberWords.withoutAmounts("")).isEmpty();
+        assertThat(NumberWords.withoutAmounts(null)).isNull();
+    }
 }

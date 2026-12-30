@@ -24,6 +24,22 @@ class LawWordsTest {
     }
 
     @Test
+    void aRedLightOrABrokenSignalIsSearchedAsPart23() {
+        String signal = "Жолооч гэрлэн, эсхүл зохицуулагчийн дохиог зөрчин замын хөдөлгөөнд оролцсон";
+        assertThat(LawWords.of("Өчигдөр улаан гэрлээр гарчихсан, яах вэ?")).isEqualTo(signal);
+        assertThat(LawWords.of("Улаан гэрэлд зогсоогүй")).isEqualTo(signal);
+        assertThat(LawWords.of("Уулзвар дээр улаанаар гарсан")).isEqualTo(signal);
+        assertThat(LawWords.of("Дохионы улаанд явчихлаа")).isEqualTo(signal);
+        assertThat(LawWords.of("Гэрлэн дохио зөрчсөн гэж торгуулсан")).isEqualTo(signal);
+        assertThat(LawWords.of("Зохицуулагчийн дохиог зөрчвөл")).isEqualTo(signal);
+        // What the yellow or the green allows is the rules', and the capital is no light.
+        assertThat(LawWords.of("Шар гэрэл анивчвал зогсох уу?")).isNull();
+        assertThat(LawWords.of("Ногоон гэрэл асахад явган хүнд зам тавих уу?")).isNull();
+        assertThat(LawWords.of("Улаанбаатар хотод хурдны хязгаар хэд вэ?")).isNull();
+        assertThat(LawWords.of("Улаан өнгийн машин мөргөчихлөө")).isNull();
+    }
+
+    @Test
     void aContextWordAloneIsNoOffenceAndTheParticleIsNoDrink() {
         // Searched alone, "тээврийн хэрэгсэл" finds nothing in particular.
         assertThat(LawWords.of("Машинаа зогсоолд тавиад ирэхэд мөргөчихсөн байсан")).isNull();
